@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Su-35 IRIAF - پیش‌نمایش سه‌بعدی</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e141b; }
+  body { font-family: Tahoma, sans-serif; color: #e8eef5; }
+  #app { position: fixed; inset: 0; }
+  #hud {
+    position: fixed; top: 14px; right: 14px; padding: 12px 14px;
+    background: rgba(10, 18, 28, .72); border: 1px solid rgba(130, 180, 220, .25);
+    border-radius: 10px; font-size: 13px; line-height: 1.9; max-width: 260px;
+    backdrop-filter: blur(6px);
+  }
+  #hud b { color: #9fd0f0; }
+  .btns { position: fixed; bottom: 16px; right: 14px; display: flex; gap: 8px; }
+  button {
+    font-family: inherit; font-size: 13px; color: #e8eef5; cursor: pointer;
+    background: rgba(30, 55, 80, .8); border: 1px solid rgba(130, 180, 220, .35);
+    border-radius: 8px; padding: 8px 12px;
+  }
+  button:hover { background: rgba(45, 85, 125, .9); }
+  button.off { opacity: .5; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <b>Su-35 - استتار نیروی هوایی ایران</b><br>
+  مثلث‌ها (Triangles): <span id="tris">...</span><br>
+  مواد (Materials): <span id="mats">...</span><br>
+  <span style="opacity:.75">بکش تا بچرخه • اسکرول = زوم</span>
+</div>
+<div class="btns">
+  <button id="rot">چرخش خودکار: روشن</button>
+  <button id="wire">وایرفریم: خاموش</button>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from './vendor/GLTFLoader.js';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { OBJLoader } from './vendor/OBJLoader.js';
+import { MTLLoader } from './vendor/MTLLoader.js';
+
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x16222e);
+scene.fog = new THREE.Fog(0x16222e, 55, 130);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 400);
+camera.position.set(17, 9, 20);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 0.6, 0);
+controls.minDistance = 8;
+controls.maxDistance = 80;
+
+// Lights: soft sky + sun + cool rim, cheap for low-end GPUs.
+scene.add(new THREE.HemisphereLight(0xcfe2f3, 0x3d4a56, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(14, 22, 10);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xdbe9f7, 1.1);
+fill.position.set(-16, 12, 14);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0x9fc2e4, 1.2);
+rim.position.set(-12, 8, -18);
+scene.add(rim);
+
+// Simple matte ground pad for scale
+const pad = new THREE.Mesh(
+  new THREE.CircleGeometry(30, 48),
+  new THREE.MeshStandardMaterial({ color: 0x2a3744, roughness: 0.95, metalness: 0 })
+);
+pad.rotation.x = -Math.PI / 2;
+pad.position.y = -3.0;
+scene.add(pad);
+
+const modelRoot = new THREE.Group();
+scene.add(modelRoot);
+
+let model = null;
+let wireOn = false;
+const params = new URLSearchParams(location.search);
+
+// Fixed camera views for checking the shape: ?view=top | side | front | rear | 34
+function setView(name) {
+  if (!model) return;
+  autoRotate = false;
+  rotBtn.textContent = 'چرخش خودکار: خاموش';
+  rotBtn.classList.add('off');
+  modelRoot.rotation.y = 0;
+  const box = new THREE.Box3().setFromObject(model);
+  const c = box.getCenter(new THREE.Vector3());
+  const s = box.getSize(new THREE.Vector3());
+  const d = Math.max(s.x, s.y, s.z);
+  controls.target.copy(c);
+  pad.visible = false;
+  camera.up.set(0, 1, 0);
+  if (name === 'top') { camera.up.set(0, 0, 1); camera.position.set(c.x, c.y + d * 1.55, c.z); }
+  else if (name === 'side') { camera.position.set(c.x + d * 1.55, c.y + 0.3, c.z); }
+  else if (name === 'front') { camera.position.set(c.x, c.y + 0.4, c.z + d * 1.15); }
+  else if (name === 'rear') { camera.position.set(c.x + d * 0.75, c.y + d * 0.30, c.z - d * 1.15); }
+  else { pad.visible = true; camera.position.set(c.x + d * 0.58, c.y + d * 0.32, c.z + d * 0.66); }
+  controls.update();
+}
+window.__su35 = { setView, get model() { return model; }, camera, controls, modelRoot };
+
+function onLoaded(root) {
+  model = root;
+  modelRoot.add(model);
+  let tris = 0;
+  const mats = new Set();
+  model.traverse((o) => {
+    if (o.isMesh) {
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of list) {
+        mats.add(m.name || 'mat');
+        m.side = THREE.DoubleSide;
+      }
+    }
+  });
+  document.getElementById('tris').textContent = Math.round(tris).toLocaleString('en-US');
+  document.getElementById('mats').textContent = mats.size;
+
+  // Fit camera to the model
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  controls.target.copy(center);
+  const dist = Math.max(size.x, size.y, size.z) * 1.15;
+  camera.position.set(center.x + dist * 0.65, center.y + dist * 0.35, center.z + dist * 0.72);
+  controls.update();
+  if (params.get('view')) setView(params.get('view'));
+}
+
+function onLoadError(err) {
+  console.error(err);
+  document.getElementById('tris').textContent = 'خطا در بارگذاری مدل';
+}
+
+if (params.get('load') === 'obj') {
+  // Same three files Unity imports: OBJ + MTL + PNG texture
+  const mtlLoader = new MTLLoader();
+  mtlLoader.setResourcePath('../model/');
+  mtlLoader.load('../model/su35_iriaf.mtl', (materials) => {
+    materials.preload();
+    new OBJLoader().setMaterials(materials).load('../model/su35_iriaf.obj', onLoaded, undefined, onLoadError);
+  }, undefined, onLoadError);
+} else {
+  new GLTFLoader().load('../model/su35_iriaf.glb', (gltf) => onLoaded(gltf.scene), undefined, onLoadError);
+}
+
+const rotBtn = document.getElementById('rot');
+const wireBtn = document.getElementById('wire');
+let autoRotate = true;
+rotBtn.onclick = () => {
+  autoRotate = !autoRotate;
+  rotBtn.textContent = 'چرخش خودکار: ' + (autoRotate ? 'روشن' : 'خاموش');
+  rotBtn.classList.toggle('off', !autoRotate);
+};
+wireBtn.onclick = () => {
+  wireOn = !wireOn;
+  wireBtn.textContent = 'وایرفریم: ' + (wireOn ? 'روشن' : 'خاموش');
+  wireBtn.classList.toggle('off', !wireOn);
+  if (model) model.traverse((o) => { if (o.isMesh) o.material.wireframe = wireOn; });
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  if (autoRotate) modelRoot.rotation.y += dt * 0.35;
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>

@@ -1,0 +1,928 @@
+#!/usr/bin/env python3
+"""Build a low-poly Su-35S (IRIAF blue-grey camo) as GLB + OBJ/MTL.
+
+Shape and proportions are measured from public 3-view drawings of the
+Su-35S (Flanker-E): length 21.9 m, span 14.7 m, height 5.9 m.
+Axes: +X right, +Y up, +Z nose forward. Units: meters.
+No external dependencies.
+"""
+import json
+import math
+import os
+import struct
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "model")
+os.makedirs(OUT, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Materials (sRGB colours, metallic, roughness)
+# ---------------------------------------------------------------------------
+MATS = {
+    "camo":       ((0.60, 0.71, 0.79), 0.10, 0.60),   # textured (su35_camo.png)
+    "belly":      ((0.76, 0.84, 0.90), 0.08, 0.62),
+    "radome":     ((0.56, 0.60, 0.64), 0.15, 0.50),
+    "canopy":     ((0.06, 0.12, 0.20), 0.60, 0.10),
+    "metal_dark": ((0.22, 0.23, 0.25), 0.35, 0.50),
+    "metal":      ((0.46, 0.48, 0.51), 0.35, 0.42),
+    "black":      ((0.04, 0.04, 0.05), 0.20, 0.70),
+    "red":        ((0.72, 0.12, 0.11), 0.05, 0.60),
+    "green":      ((0.10, 0.50, 0.26), 0.05, 0.60),
+    "white":      ((0.88, 0.89, 0.90), 0.05, 0.60),
+}
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+# ---------------------------------------------------------------------------
+# Triangle store and vector helpers
+# ---------------------------------------------------------------------------
+TRIS = []  # (part, mat, a, b, c)
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def norm(v):
+    l = math.sqrt(dot(v, v))
+    return (v[0] / l, v[1] / l, v[2] / l) if l > 1e-12 else (0.0, 1.0, 0.0)
+
+
+def centroid(a, b, c):
+    return ((a[0] + b[0] + c[0]) / 3.0,
+            (a[1] + b[1] + c[1]) / 3.0,
+            (a[2] + b[2] + c[2]) / 3.0)
+
+
+def tri(part, mat, a, b, c, want=None):
+    """Add a triangle. If `want` is given, orient the face toward it."""
+    if want is not None:
+        n = cross(sub(b, a), sub(c, a))
+        if dot(n, want) < 0:
+            b, c = c, b
+    TRIS.append((part, mat, a, b, c))
+
+
+def quad(part, mat, a, b, c, d, want=None):
+    tri(part, mat, a, b, c, want)
+    tri(part, mat, a, c, d, want)
+
+
+def mid(a, b):
+    return ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5)
+
+
+def emit_quad(part, mat_fn, a, b, c, d, want):
+    tri(part, mat_fn(centroid(a, b, c)), a, b, c, want)
+    tri(part, mat_fn(centroid(a, c, d)), a, c, d, want)
+
+
+def quad_sub(part, mat_fn, a, b, c, d, want, depth=1):
+    """Quad with bilinear subdivision, so camouflage blotches stay organic."""
+    if depth <= 0:
+        emit_quad(part, mat_fn, a, b, c, d, want)
+        return
+    ab, bc, cd, da = mid(a, b), mid(b, c), mid(c, d), mid(d, a)
+    m = mid(ab, cd)
+    quad_sub(part, mat_fn, a, ab, m, da, want, depth - 1)
+    quad_sub(part, mat_fn, ab, b, bc, m, want, depth - 1)
+    quad_sub(part, mat_fn, m, bc, c, cd, want, depth - 1)
+    quad_sub(part, mat_fn, da, m, cd, d, want, depth - 1)
+
+
+def tri_sub(part, mat_fn, a, b, c, want, depth=0):
+    if depth <= 0:
+        tri(part, mat_fn(centroid(a, b, c)), a, b, c, want)
+        return
+    ab, bc, ca = mid(a, b), mid(b, c), mid(c, a)
+    tri_sub(part, mat_fn, a, ab, ca, want, depth - 1)
+    tri_sub(part, mat_fn, ab, b, bc, want, depth - 1)
+    tri_sub(part, mat_fn, ca, bc, c, want, depth - 1)
+    tri_sub(part, mat_fn, ab, bc, ca, want, depth - 1)
+
+
+def mirror_x(part):
+    """Mirror every triangle of `part` across the X=0 plane (keep outward winding)."""
+    out = []
+    for (p, m, a, b, c) in TRIS:
+        if p == part:
+            out.append((p + "_l", m,
+                        (-a[0], a[1], a[2]),
+                        (-c[0], c[1], c[2]),
+                        (-b[0], b[1], b[2])))
+    TRIS.extend(out)
+
+
+def clamp(v, lo=0.0, hi=1.0):
+    return max(lo, min(hi, v))
+
+
+# ---------------------------------------------------------------------------
+# 2D polygon helpers (ear clipping)
+# ---------------------------------------------------------------------------
+def poly_area(poly):
+    s = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        s += x1 * y2 - x2 * y1
+    return s * 0.5
+
+
+def ccw(poly):
+    return list(poly) if poly_area(poly) >= 0 else list(reversed(poly))
+
+
+def triangulate(poly):
+    n = len(poly)
+
+    def area2(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    def inside(p, a, b, c):
+        return area2(a, b, p) >= 0 and area2(b, c, p) >= 0 and area2(c, a, p) >= 0
+
+    idx = list(range(n))
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 5000:
+        guard += 1
+        clipped = False
+        for i in range(len(idx)):
+            ia, ib, ic = idx[i - 1], idx[i], idx[(i + 1) % len(idx)]
+            a, b, c = poly[ia], poly[ib], poly[ic]
+            if area2(a, b, c) <= 1e-9:
+                continue
+            ok = True
+            for j in idx:
+                if j in (ia, ib, ic):
+                    continue
+                if inside(poly[j], a, b, c):
+                    ok = False
+                    break
+            if ok:
+                tris.append((ia, ib, ic))
+                idx.pop(i)
+                clipped = True
+                break
+        if not clipped:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return tris
+
+
+# ---------------------------------------------------------------------------
+# Camouflage texture: light blue-grey base with dark blue blotches (IRIAF
+# Su-35). Tileable 256x256 PNG; each tile covers 8 x 8 meters in world space.
+# Faces are box-projected (top / side / front) so the blotches wrap cleanly.
+# ---------------------------------------------------------------------------
+TEX_SIZE = 256
+TEX_METERS = 8.0
+TEX_SCALE = 1.0 / TEX_METERS
+CAMO_LIGHT = (0.60, 0.71, 0.79)
+CAMO_DARK = (0.33, 0.47, 0.61)
+
+
+def camo_mat(c):
+    return "camo"
+
+
+def face_uv(p, n):
+    """Box projection of a point on a face with normal n -> texture UV."""
+    ax, ay, az = abs(n[0]), abs(n[1]), abs(n[2])
+    if ay >= ax and ay >= az:
+        return (p[0] * TEX_SCALE, p[2] * TEX_SCALE)
+    if ax >= az:
+        return (p[2] * TEX_SCALE + 0.37, p[1] * TEX_SCALE + 0.11)
+    return (p[0] * TEX_SCALE + 0.23, p[1] * TEX_SCALE + 0.57)
+
+
+def _hash2(ix, iy, seed):
+    n = (ix * 374761393 + iy * 668265263 + seed * 2246822519) & 0xffffffff
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xffffffff
+    n ^= n >> 16
+    return (n & 0xffffff) / 16777215.0
+
+
+def _vnoise(x, y, period, seed):
+    x0, y0 = math.floor(x), math.floor(y)
+    fx, fy = x - x0, y - y0
+    fx = fx * fx * (3 - 2 * fx)
+    fy = fy * fy * (3 - 2 * fy)
+
+    def H(ix, iy):
+        return _hash2(ix % period, iy % period, seed)
+
+    a, b = H(x0, y0), H(x0 + 1, y0)
+    c, d = H(x0, y0 + 1), H(x0 + 1, y0 + 1)
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
+
+
+def _mix(a, b, t):
+    return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+
+
+def build_camo_png():
+    n = TEX_SIZE
+    field = []
+    for j in range(n):
+        v = j / n
+        for i in range(n):
+            u = i / n
+            field.append(0.56 * _vnoise(u * 3, v * 3, 3, 1)
+                         + 0.30 * _vnoise(u * 6, v * 6, 6, 2)
+                         + 0.14 * _vnoise(u * 12, v * 12, 12, 3))
+    thr = sorted(field)[int(len(field) * 0.62)]   # ~38 % dark coverage
+    soft = 0.030
+    rows = []
+    for j in range(n):
+        row = bytearray()
+        for i in range(n):
+            t = clamp((field[j * n + i] - (thr - soft)) / (2 * soft))
+            t = t * t * (3 - 2 * t)
+            r, g, b = _mix(CAMO_LIGHT, CAMO_DARK, t)
+            row += bytes((int(r * 255 + 0.5), int(g * 255 + 0.5), int(b * 255 + 0.5)))
+        rows.append(bytes(row))
+    raw = b"".join(b"\x00" + r for r in rows)
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9))
+            + chunk(b"IEND", b""))
+
+
+CAMO_PNG = build_camo_png()
+with open(os.path.join(OUT, "su35_camo.png"), "wb") as _f:
+    _f.write(CAMO_PNG)
+
+
+# ---------------------------------------------------------------------------
+# Superellipse rings (cross sections)
+# ---------------------------------------------------------------------------
+def super_ring(z, w, yt, yb, seg, p=2.3):
+    yc = (yt + yb) * 0.5
+    ht = (yt - yb) * 0.5
+    e = 2.0 / p
+    pts = []
+    for i in range(seg):
+        t = 2 * math.pi * i / seg
+        cs, sn = math.cos(t), math.sin(t)
+        x = w * math.copysign(abs(cs) ** e, cs)
+        y = yc + ht * math.copysign(abs(sn) ** e, sn)
+        pts.append((x, y, z))
+    return pts
+
+
+# ---------------------------------------------------------------------------
+# Fuselage (central body + nose + tail boom, lofted)
+# Numbers from the side/top 3-view: X = half width, YT/YB = top/bottom.
+# ---------------------------------------------------------------------------
+FUS = [
+    # z, half_width, y_top, y_bottom
+    (11.00, 0.020, -0.385, -0.435),   # nose tip (slightly drooped)
+    (10.70, 0.130, -0.270, -0.520),
+    (10.15, 0.300, -0.080, -0.600),
+    (9.45, 0.470, 0.180, -0.630),
+    (8.85, 0.565, 0.400, -0.640),
+    (8.50, 0.615, 0.630, -0.640),     # radome base
+    (8.05, 0.650, 0.700, -0.680),
+    (7.35, 0.690, 0.690, -0.740),     # windshield front
+    (6.55, 0.760, 0.740, -0.820),
+    (5.60, 0.840, 0.760, -0.900),
+    (4.40, 0.950, 0.820, -0.960),     # canopy rear
+    (3.20, 1.080, 0.850, -1.000),
+    (1.60, 1.230, 0.820, -1.060),
+    (0.00, 1.330, 0.720, -1.100),
+    (-1.80, 1.380, 0.560, -1.020),
+    (-3.60, 1.380, 0.420, -0.840),
+    (-5.20, 1.230, 0.320, -0.680),
+    (-6.60, 0.980, 0.230, -0.580),
+    (-7.80, 0.700, 0.110, -0.550),
+    (-8.80, 0.700, 0.050, -0.470),
+    (-9.05, 0.735, 0.040, -0.450),   # fills the gap between the nozzles
+    (-9.50, 0.560, 0.010, -0.420),
+    (-10.00, 0.400, -0.050, -0.400),
+    (-10.55, 0.250, -0.120, -0.380),
+    (-10.92, 0.070, -0.190, -0.310),
+]
+NOSE_TIP = (0.0, -0.41, 11.01)
+TAIL_TIP = (0.0, -0.25, -11.02)
+FUS_SEG = 24
+
+
+def fus_mat(cen):
+    x, y, z = cen
+    if z > 8.50:
+        return "radome"
+    if z < -10.85:
+        return "metal_dark"
+    if y < -0.42:
+        return "belly"
+    return camo_mat(cen)
+
+
+def build_fuselage():
+    rings = [super_ring(z, w, yt, yb, FUS_SEG) for (z, w, yt, yb) in FUS]
+    for r in range(len(rings) - 1):
+        ra, rb = rings[r], rings[r + 1]
+        yc = 0.25 * (FUS[r][2] + FUS[r][3] + FUS[r + 1][2] + FUS[r + 1][3])
+        for i in range(FUS_SEG):
+            j = (i + 1) % FUS_SEG
+            a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+            cen = centroid(a, b, c)
+            want = (cen[0], cen[1] - yc, 0.0)
+            if -10.85 < cen[2] < 8.50 and cen[1] > -0.42:
+                quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=0)
+            else:
+                emit_quad("fuselage", fus_mat, a, b, c, d, want)
+    for i in range(FUS_SEG):
+        j = (i + 1) % FUS_SEG
+        tri("fuselage", "radome", rings[0][i], rings[0][j], NOSE_TIP, (0, 0, 1))
+        tri("fuselage", "metal_dark", rings[-1][i], rings[-1][j], TAIL_TIP, (0, 0, -1))
+
+
+# ---------------------------------------------------------------------------
+# Canopy (single-seat bubble), plus OLS-35 IRST ball ahead of windshield
+# ---------------------------------------------------------------------------
+CANOPY = [
+    # z, half_width, y_top, y_bottom
+    (7.45, 0.050, 0.690, 0.640),
+    (7.15, 0.250, 0.920, 0.640),
+    (6.75, 0.400, 1.120, 0.640),
+    (6.35, 0.490, 1.260, 0.640),
+    (5.90, 0.520, 1.320, 0.640),
+    (5.40, 0.520, 1.310, 0.650),
+    (4.90, 0.490, 1.210, 0.660),
+    (4.50, 0.400, 1.030, 0.680),
+    (4.20, 0.220, 0.880, 0.700),
+]
+CAN_SEG = 12
+
+
+def build_canopy():
+    rings = [super_ring(z, w, yt, yb, CAN_SEG, p=2.0) for (z, w, yt, yb) in CANOPY]
+    for r in range(len(rings) - 1):
+        ra, rb = rings[r], rings[r + 1]
+        yc = 0.25 * (CANOPY[r][2] + CANOPY[r][3] + CANOPY[r + 1][2] + CANOPY[r + 1][3])
+        for i in range(CAN_SEG):
+            j = (i + 1) % CAN_SEG
+            a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+            cen = centroid(a, b, c)
+            quad("canopy", "canopy", a, b, c, d, (cen[0], cen[1] - yc, 0.0))
+    for i in range(CAN_SEG):
+        j = (i + 1) % CAN_SEG
+        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.66, 7.46), (0, 0, 1))
+        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.80, 4.10), (0, 0, -1))
+    # canopy frame hoop (windshield arch) - thin strip, lighter colour
+    # OLS-35 IRST ball (offset to starboard, ahead of windshield)
+    sphere("ols", "black", (0.20, 0.735, 7.78), 0.085, seg=8, rows=4)
+
+
+def sphere(part, mat, c, r, seg=8, rows=4):
+    cx, cy, cz = c
+    rings = []
+    for k in range(1, rows):
+        ph = math.pi * k / rows
+        rr = r * math.sin(ph)
+        yy = cy + r * math.cos(ph)
+        rings.append([(cx + rr * math.sin(2 * math.pi * i / seg), yy,
+                       cz + rr * math.cos(2 * math.pi * i / seg)) for i in range(seg)])
+    top = (cx, cy + r, cz)
+    bot = (cx, cy - r, cz)
+    for i in range(seg):
+        j = (i + 1) % seg
+        tri(part, mat, top, rings[0][i], rings[0][j], (0, 1, 0))
+        for k in range(len(rings) - 1):
+            a, b, c2, d = rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]
+            cen = centroid(a, b, c2)
+            quad(part, mat, a, b, c2, d, (cen[0] - cx, cen[1] - cy, cen[2] - cz))
+        tri(part, mat, bot, rings[-1][j], rings[-1][i], (0, -1, 0))
+
+
+# ---------------------------------------------------------------------------
+# Horizontal surfaces built from a top-view (x, z) polygon as a thin prism
+# ---------------------------------------------------------------------------
+def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0):
+    poly = ccw(poly_xz)
+    n = len(poly)
+    top, bot = [], []
+    for (x, z) in poly:
+        t = thick_fn(x, z)
+        y = base_y(x, z)
+        top.append((x, y + t, z))
+        bot.append((x, y - t, z))
+    for (ia, ib, ic) in triangulate(poly):
+        a, b, c = poly[ia], poly[ib], poly[ic]
+        tri_sub(part, top_mat_fn, top[ia], top[ib], top[ic], (0, 1, 0), depth=top_depth)
+        tri(part, bot_mat, bot[ia], bot[ib], bot[ic], (0, -1, 0))
+    for i in range(n):
+        j = (i + 1) % n
+        p1, p2 = poly[i], poly[j]
+        dx, dz = p2[0] - p1[0], p2[1] - p1[1]
+        want = (dz, 0.0, -dx)
+        quad(part, edge_mat_fn(p1, p2), top[i], top[j], bot[j], bot[i], want)
+
+
+# ---------------------------------------------------------------------------
+# Wing + LERX (leading-edge root extension), one polygon per side
+# Measured planform: 42 deg leading edge, tip at x=7.30, tip chord 1.9 m.
+# ---------------------------------------------------------------------------
+WING_POLY = [
+    (0.50, 8.10), (0.63, 7.60), (0.72, 6.80), (0.81, 6.18), (1.00, 4.88),
+    (1.22, 3.57), (1.51, 2.26), (1.95, 0.96), (2.33, 0.17),   # LERX -> wing root LE
+    (7.30, -4.30),                                             # wing tip LE
+    (7.30, -6.20),                                             # wing tip TE
+    (2.33, -4.98),                                             # wing root TE
+    (1.60, -4.62), (1.30, -3.00), (1.00, -1.00), (0.50, 2.50),  # buried in body
+]
+
+
+def wing_thick(x, z):
+    if x <= 2.33:
+        return 0.06 + 0.18 * clamp((x - 0.50) / (2.33 - 0.50))
+    return 0.24 - 0.175 * clamp((x - 2.33) / (7.30 - 2.33))
+
+
+def build_wing():
+    def top_mat(c):
+        return camo_mat((c[0], 0.3, c[2]))
+
+    def edge_mat(p1, p2):
+        # leading edge (LERX + slats) light, trailing edge and tip camo
+        if p1[1] > p2[1]:
+            return "belly"
+        return "camo"
+
+    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=0)
+    mirror_x("wing_r")
+
+
+# ---------------------------------------------------------------------------
+# Twin vertical tails, canted outward ~6.5 deg, flag on outer faces
+# ---------------------------------------------------------------------------
+def build_vtail():
+    part = "vtail_r"
+    # (z, y) outline; root is buried in the engine nacelle
+    poly = [
+        (-4.06, 0.05),   # root leading edge (buried)
+        (-6.45, 3.58),   # tip leading edge
+        (-7.26, 3.42),   # tip trailing edge
+        (-7.12, 0.05),   # root trailing edge (buried)
+    ]
+
+    def base_x(y):
+        return 1.20 + 0.118 * (y - 0.05)
+
+    def thick(y):
+        return 0.085 - 0.045 * clamp((y - 0.05) / 3.53)
+
+    polyc = ccw(poly)
+    n = len(polyc)
+    outer, inner = [], []
+    for (z, y) in polyc:
+        t = thick(y)
+        outer.append((base_x(y) + t, y, z))
+        inner.append((base_x(y) - t, y, z))
+    for (ia, ib, ic) in triangulate(polyc):
+        a, b, c = polyc[ia], polyc[ib], polyc[ic]
+        cen = centroid((a[0], a[1], 0), (b[0], b[1], 0), (c[0], c[1], 0))  # (z, y, 0)
+        tri(part, "camo", outer[ia], outer[ib], outer[ic], (1, 0.12, 0))
+        tri(part, "camo", inner[ia], inner[ib], inner[ic], (-1, -0.12, 0))
+    for i in range(n):
+        j = (i + 1) % n
+        p1, p2 = polyc[i], polyc[j]
+        du, dv = p2[0] - p1[0], p2[1] - p1[1]
+        want = (0.0, -du, dv)
+        if dv > 0.5:                       # leading edge (goes up)
+            mat = "belly"
+        else:
+            mat = "camo"
+        quad(part, mat, outer[i], outer[j], inner[j], inner[i], want)
+
+    # IRIAF flag on the outer face of the fin (green / white / red)
+    zc = -6.66
+    wdt, hgt = 0.72, 0.54
+    y0 = 2.25
+    stripe = hgt / 3.0
+    for k, col in enumerate(("green", "white", "red")):
+        ya = y0 + k * stripe
+        yb = ya + stripe
+        xa = base_x(ya) + thick(ya) + 0.015
+        xb = base_x(yb) + thick(yb) + 0.015
+        quad(part, col,
+             (xa, ya, zc - wdt / 2), (xa, ya, zc + wdt / 2),
+             (xb, yb, zc + wdt / 2), (xb, yb, zc - wdt / 2),
+             (1, 0.12, 0))
+
+    mirror_x(part)
+
+
+# ---------------------------------------------------------------------------
+# Horizontal stabilizers (all-moving tailplanes), slight anhedral
+# ---------------------------------------------------------------------------
+STAB_POLY = [
+    (2.00, -4.89),   # root LE (buried in nacelle)
+    (4.91, -8.39),   # tip LE
+    (4.18, -9.22),   # tip TE
+    (2.00, -7.47),   # root TE (buried)
+]
+
+
+def build_stab():
+    def base_y(x, z):
+        return -0.28 - 0.045 * clamp((x - 2.0) / 2.91)
+
+    def thick(x, z):
+        return 0.13 - 0.085 * clamp((x - 2.0) / 2.91)
+
+    prism_xz("stab_r", STAB_POLY, base_y, thick,
+             lambda c: camo_mat((c[0], -0.4, c[2])), "belly",
+             lambda p1, p2: "camo", top_depth=0)
+    mirror_x("stab_r")
+
+
+# ---------------------------------------------------------------------------
+# Lathe along Z (engine nacelles, nozzles, missiles, pods)
+# ---------------------------------------------------------------------------
+def lathe_z(part, cx, cy, profile, mats_fn, seg=16, cap_front=None, cap_back=None,
+            ripple=0.0, inward=False):
+    """profile: list of (z, radius). radius may be (rx, ry) tuple."""
+    rings = []
+    for (z, r) in profile:
+        rx, ry = (r, r) if not isinstance(r, tuple) else r
+        ring = []
+        for i in range(seg):
+            t = 2 * math.pi * i / seg
+            k = 1.0 + (ripple if i % 2 else -ripple)
+            ring.append((cx + rx * k * math.cos(t), cy + ry * k * math.sin(t), z))
+        rings.append(ring)
+    for r in range(len(rings) - 1):
+        ra, rb = rings[r], rings[r + 1]
+        for i in range(seg):
+            j = (i + 1) % seg
+            a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+            cen = centroid(a, b, c)
+            w = (cen[0] - cx, cen[1] - cy, 0.0)
+            want = (-w[0], -w[1], 0.0) if inward else w
+            quad(part, mats_fn(cen, want), a, b, c, d, want)
+    if cap_front is not None:
+        for i in range(seg):
+            j = (i + 1) % seg
+            a, b = rings[0][i], rings[0][j]
+            tri(part, cap_front, a, b, (cx, cy, rings[0][0][2]), (0, 0, 1))
+    if cap_back is not None:
+        for i in range(seg):
+            j = (i + 1) % seg
+            a, b = rings[-1][i], rings[-1][j]
+            tri(part, cap_back, a, b, (cx, cy, rings[-1][0][2]), (0, 0, -1))
+
+
+# ---------------------------------------------------------------------------
+# Engine nacelles + thrust-vectoring nozzles
+# ---------------------------------------------------------------------------
+def build_engines():
+    part = "engine_r"
+    cx = 1.27
+
+    def ring_lathe(part, prof, mats_fn, seg=16):
+        """prof: list of (z, rx, ry, cy)"""
+        rings = []
+        for (z, rx, ry, cy) in prof:
+            rings.append([(cx + rx * math.cos(2 * math.pi * i / seg),
+                           cy + ry * math.sin(2 * math.pi * i / seg), z) for i in range(seg)])
+        for r in range(len(rings) - 1):
+            ra, rb = rings[r], rings[r + 1]
+            cy = 0.25 * (prof[r][3] + prof[r + 1][3])
+            for i in range(seg):
+                j = (i + 1) % seg
+                a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+                cen = centroid(a, b, c)
+                want = (cen[0] - cx, cen[1] - cy, 0.0)
+                if cen[1] >= -0.82:
+                    quad_sub(part, lambda c: "belly" if c[1] < -0.82 else camo_mat(c),
+                             a, b, c, d, want, depth=0)
+                else:
+                    quad(part, "belly", a, b, c, d, want)
+
+    ring_lathe(part,
+               [(-1.40, 0.36, 0.30, -0.40), (-2.60, 0.50, 0.46, -0.42),
+                (-3.80, 0.60, 0.56, -0.45), (-5.20, 0.62, 0.60, -0.47),
+                (-7.55, 0.61, 0.60, -0.50)],
+               lambda cen: "belly" if cen[1] < -0.82 else camo_mat(cen))
+
+    # nozzle: petal ring with slight ripple
+    def noz_mat(cen, want):
+        return "metal" if cen[2] > -7.74 else "metal_dark"
+
+    lathe_z(part, cx, -0.50,
+            [(-7.55, 0.585), (-7.75, 0.625), (-8.35, 0.60), (-8.75, 0.56), (-9.00, 0.525)],
+            noz_mat, seg=18, ripple=0.018)
+    # nozzle interior (bright-metal ring then dark chamber)
+    lathe_z(part, cx, -0.50, [(-9.00, 0.495), (-8.55, 0.47)],
+            lambda cen, want: "metal_dark", seg=18, inward=True)
+    lathe_z(part, cx, -0.50, [(-8.55, 0.47), (-8.15, 0.32), (-7.90, 0.07)],
+            lambda cen, want: "black", seg=18, inward=True)
+    for i in range(18):
+        j = (i + 1) % 18
+        t0 = 2 * math.pi * i / 18
+        t1 = 2 * math.pi * j / 18
+        tri(part, "black",
+            (cx + 0.07 * math.cos(t0), -0.50 + 0.07 * math.sin(t0), -7.90),
+            (cx + 0.07 * math.cos(t1), -0.50 + 0.07 * math.sin(t1), -7.90),
+            (cx, -0.50, -7.80), (0, 0, -1))
+    mirror_x(part)
+
+
+# ---------------------------------------------------------------------------
+# Air intakes (raked box under the LERX, top lip forward)
+# ---------------------------------------------------------------------------
+def build_intakes():
+    part = "intake_r"
+    # front opening: top lip at z=1.85, bottom lip at z=1.00
+    it = (0.52, -0.42, 1.85)   # inner top
+    ot = (1.36, -0.42, 1.85)   # outer top
+    ib = (0.52, -1.04, 1.00)   # inner bottom
+    ob = (1.36, -1.04, 1.00)   # outer bottom
+    # back (buried in wing/nacelle)
+    itb = (0.70, -0.28, -3.60)
+    otb = (1.48, -0.28, -3.60)
+    ibb = (0.70, -0.94, -3.60)
+    obb = (1.48, -0.94, -3.60)
+    quad(part, "black", it, ot, ob, ib, (0, 0.55, 0.84))          # opening
+    quad(part, "camo", ot, it, itb, otb, (0, 1, 0))               # top ramp
+    quad(part, "belly", ib, ob, obb, ibb, (0, -1, 0))             # bottom
+    quad(part, "camo", ob, ot, otb, obb, (1, 0, 0))               # outer wall
+    quad(part, "belly", it, ib, ibb, itb, (-1, 0, 0))             # inner wall
+    mirror_x(part)
+
+
+# ---------------------------------------------------------------------------
+# Wingtip weapon rails + R-73 style short-range missiles
+# ---------------------------------------------------------------------------
+def build_tip_missiles():
+    part = "tip_r"
+    mx, my = 7.41, -0.20
+    # rail
+    lathe_z(part, mx - 0.04, -0.24, [(-2.55, (0.058, 0.032)), (-4.35, (0.058, 0.032))],
+            lambda c, w: "metal_dark", seg=6, cap_front="metal_dark", cap_back="metal_dark")
+    # missile: seeker, body, tail
+    lathe_z(part, mx, my, [(-1.90, 0.012), (-2.08, 0.050), (-2.24, 0.082)],
+            lambda c, w: "metal", seg=10)
+    lathe_z(part, mx, my, [(-2.24, 0.082), (-4.60, 0.082), (-4.72, 0.060)],
+            lambda c, w: "white", seg=10)
+    lathe_z(part, mx, my, [(-4.72, 0.060), (-4.80, 0.030)],
+            lambda c, w: "metal_dark", seg=10, cap_back="black")
+    # four tail fins (small flat plates, both sides)
+    for z0, z1 in ((-4.10, -4.72),):
+        h0, h1 = 0.09, 0.24
+        # horizontal fins (+x / -x)
+        for s in (-1, 1):
+            a = (mx + s * h0, my, z0)
+            b = (mx + s * h1, my, z1)
+            c = (mx + s * h1, my, z1 + 0.10)
+            d = (mx + s * h0, my, z0 + 0.14)
+            quad(part, "metal", a, b, c, d, (0, 1, 0))
+            quad(part, "metal", a, b, c, d, (0, -1, 0))
+        # vertical fins (+y / -y)
+        for s in (-1, 1):
+            a = (mx, my + s * h0, z0)
+            b = (mx, my + s * h1, z1)
+            c = (mx, my + s * h1, z1 + 0.10)
+            d = (mx, my + s * h0, z0 + 0.14)
+            quad(part, "metal", a, b, c, d, (1, 0, 0))
+            quad(part, "metal", a, b, c, d, (-1, 0, 0))
+    mirror_x(part)
+
+
+# ---------------------------------------------------------------------------
+# Small dorsal blade antennas
+# ---------------------------------------------------------------------------
+def build_antennas():
+    for (z0, h, name) in ((2.95, 0.22, "ant1"), (-0.60, 0.20, "ant2")):
+        # spine top y at given z
+        for k in range(len(FUS) - 1):
+            z1, z2 = FUS[k][0], FUS[k + 1][0]
+            if z2 <= z0 <= z1:
+                t = (z0 - z2) / (z1 - z2)
+                y0 = FUS[k + 1][2] + (FUS[k][2] - FUS[k + 1][2]) * t
+                break
+        else:
+            y0 = 0.8
+        a = (0.0, y0 - 0.03, z0 + 0.12)
+        b = (0.0, y0 - 0.03, z0 - 0.14)
+        c = (0.0, y0 + h, z0 - 0.22)
+        d = (0.0, y0 + h - 0.03, z0 - 0.08)
+        quad(name, "camo", a, b, c, d, (1, 0, 0))
+        quad(name, "camo", a, b, c, d, (-1, 0, 0))
+
+
+# ---------------------------------------------------------------------------
+# Build everything
+# ---------------------------------------------------------------------------
+build_fuselage()
+build_canopy()
+build_wing()
+build_vtail()
+build_stab()
+build_engines()
+build_intakes()
+build_tip_missiles()
+build_antennas()
+
+# ---------------------------------------------------------------------------
+# Stats
+# ---------------------------------------------------------------------------
+tris_total = len(TRIS)
+verts_total = tris_total * 3
+per_mat = {}
+per_part = {}
+for (part, mat, a, b, c) in TRIS:
+    per_mat[mat] = per_mat.get(mat, 0) + 1
+    per_part[part] = per_part.get(part, 0) + 1
+print("triangles:", tris_total, " flat verts:", verts_total)
+print("per material:", dict(sorted(per_mat.items())))
+print("per part:", dict(sorted(per_part.items())))
+
+# ---------------------------------------------------------------------------
+# GLB export
+# ---------------------------------------------------------------------------
+def write_glb(path):
+    bin_chunks = []
+    buffer_views = []
+    accessors = []
+    primitives = []
+    offset = 0
+
+    def add_view(data, target=None):
+        nonlocal offset
+        pad = (4 - len(data) % 4) % 4
+        data = data + b"\x00" * pad
+        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(data)}
+        if target is not None:
+            view["target"] = target
+        buffer_views.append(view)
+        bin_chunks.append(data)
+        offset += len(data)
+        return len(buffer_views) - 1
+
+    for mat in sorted(per_mat.keys()):
+        pos = []
+        nrm = []
+        uvs = []
+        for (part, m, a, b, c) in TRIS:
+            if m != mat:
+                continue
+            n = norm(cross(sub(b, a), sub(c, a)))
+            for p in (a, b, c):
+                pos.extend(p)
+                nrm.extend(n)
+                if mat == "camo":
+                    uvs.extend(face_uv(p, n))
+        if not pos:
+            continue
+        pview = add_view(struct.pack("<%df" % len(pos), *pos), 34962)
+        nview = add_view(struct.pack("<%df" % len(nrm), *nrm), 34962)
+        xs = pos[0::3]
+        ys = pos[1::3]
+        zs = pos[2::3]
+        accessors.append({
+            "bufferView": pview, "componentType": 5126, "count": len(pos) // 3, "type": "VEC3",
+            "min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)],
+        })
+        pa = len(accessors) - 1
+        accessors.append({"bufferView": nview, "componentType": 5126, "count": len(nrm) // 3, "type": "VEC3"})
+        na = len(accessors) - 1
+        attrs = {"POSITION": pa, "NORMAL": na}
+        if uvs:
+            uview = add_view(struct.pack("<%df" % len(uvs), *uvs), 34962)
+            accessors.append({"bufferView": uview, "componentType": 5126,
+                              "count": len(uvs) // 2, "type": "VEC2"})
+            attrs["TEXCOORD_0"] = len(accessors) - 1
+        primitives.append({"attributes": attrs, "material": len(primitives), "mode": 4})
+
+    img_view = add_view(CAMO_PNG, None)
+
+    materials = []
+    for mat in sorted(per_mat.keys()):
+        rgb, metal, rough = MATS[mat]
+        lin = [srgb_to_linear(c) for c in rgb] + [1.0]
+        pbr = {
+            "baseColorFactor": lin,
+            "metallicFactor": metal,
+            "roughnessFactor": rough,
+        }
+        if mat == "camo":
+            pbr = {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "baseColorTexture": {"index": 0},
+                "metallicFactor": metal,
+                "roughnessFactor": rough,
+            }
+        materials.append({
+            "name": mat,
+            "pbrMetallicRoughness": pbr,
+            "doubleSided": False,
+        })
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "freebuff-su35-builder"},
+        "scene": 0,
+        "scenes": [{"nodes": [0], "name": "Scene"}],
+        "nodes": [{"mesh": 0, "name": "Su35_IRIAF"}],
+        "meshes": [{"name": "Su35_IRIAF", "primitives": primitives}],
+        "materials": materials,
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "images": [{"bufferView": img_view, "mimeType": "image/png", "name": "su35_camo"}],
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": offset}],
+    }
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((4 - len(json_bytes) % 4) % 4)
+    bin_data = b"".join(bin_chunks)
+    total = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total))
+        f.write(struct.pack("<I4s", len(json_bytes), b"JSON"))
+        f.write(json_bytes)
+        f.write(struct.pack("<I4s", len(bin_data), b"BIN\x00"))
+        f.write(bin_data)
+    print("wrote", path, len(json_bytes) + len(bin_data), "bytes")
+
+
+write_glb(os.path.join(OUT, "su35_iriaf.glb"))
+
+
+# ---------------------------------------------------------------------------
+# OBJ + MTL export (Unity imports OBJ natively)
+# ---------------------------------------------------------------------------
+def write_obj(obj_path, mtl_path):
+    with open(mtl_path, "w") as f:
+        for mat in sorted(per_mat.keys()):
+            rgb, metal, rough = MATS[mat]
+            f.write("newmtl %s\n" % mat)
+            if mat == "camo":
+                # MTL multiplies map_Kd by Kd, so Kd must stay white here.
+                f.write("Kd 1.0000 1.0000 1.0000\n")
+            else:
+                f.write("Kd %.4f %.4f %.4f\n" % rgb)
+            spec = 1.0 - rough
+            f.write("Ks %.4f %.4f %.4f\n" % (spec, spec, spec))
+            f.write("Ns %.1f\n" % max(1.0, (1.0 - rough) * 200.0))
+            if mat == "camo":
+                f.write("map_Kd su35_camo.png\n")
+            f.write("d 1.0\nillum 2\n\n")
+    with open(obj_path, "w") as f:
+        f.write("# Su-35S IRIAF low-poly model\nmtllib %s\no Su35_IRIAF\n" % os.path.basename(mtl_path))
+        vi = 1
+        vn = 1
+        vt = 1
+        cur = None
+        for (part, mat, a, b, c) in sorted(TRIS, key=lambda t: t[1]):
+            if mat != cur:
+                f.write("usemtl %s\n" % mat)
+                cur = mat
+            for p in (a, b, c):
+                f.write("v %.4f %.4f %.4f\n" % p)
+            n = norm(cross(sub(b, a), sub(c, a)))
+            f.write("vn %.4f %.4f %.4f\n" % n)
+            if mat == "camo":
+                for p in (a, b, c):
+                    u, v = face_uv(p, n)
+                    f.write("vt %.4f %.4f\n" % (u, v))
+                f.write("f %d/%d/%d %d/%d/%d %d/%d/%d\n" %
+                        (vi, vt, vn, vi + 1, vt + 1, vn, vi + 2, vt + 2, vn))
+                vt += 3
+            else:
+                f.write("f %d//%d %d//%d %d//%d\n" % (vi, vn, vi + 1, vn, vi + 2, vn))
+            vi += 3
+            vn += 1
+    print("wrote", obj_path)
+
+
+write_obj(os.path.join(OUT, "su35_iriaf.obj"), os.path.join(OUT, "su35_iriaf.mtl"))
+
+with open(os.path.join(OUT, "stats.json"), "w") as f:
+    json.dump({"triangles": tris_total, "vertices_flat": verts_total,
+               "per_material": per_mat, "per_part": per_part}, f, indent=2)

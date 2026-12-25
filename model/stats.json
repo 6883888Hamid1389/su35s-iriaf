@@ -1,0 +1,35 @@
+{
+  "triangles": 2768,
+  "vertices_flat": 8304,
+  "per_material": {
+    "radome": 264,
+    "camo": 980,
+    "belly": 380,
+    "metal_dark": 400,
+    "canopy": 216,
+    "black": 252,
+    "green": 4,
+    "white": 84,
+    "red": 4,
+    "metal": 184
+  },
+  "per_part": {
+    "fuselage": 1200,
+    "canopy": 216,
+    "ols": 48,
+    "wing_r": 60,
+    "wing_r_l": 60,
+    "vtail_r": 18,
+    "vtail_r_l": 18,
+    "stab_r": 12,
+    "stab_r_l": 12,
+    "engine_r": 398,
+    "engine_r_l": 398,
+    "intake_r": 10,
+    "intake_r_l": 10,
+    "tip_r": 150,
+    "tip_r_l": 150,
+    "ant1": 4,
+    "ant2": 4
+  }
+}
