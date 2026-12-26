@@ -32,6 +32,7 @@
 </head>
 <body>
 <div id="app"></div>
+<div id="duckBanner" style="display:none; position:fixed; top:14px; left:14px; padding:10px 14px; background:rgba(10,18,28,.85); border:1px solid rgba(130,180,220,.35); border-radius:10px; font-size:14px; line-height:1.8;">🦆 اردک جوجه — بروزرسانی شد<br><span style="opacity:.75">نسخه: <span id="duckVer">07f2931</span> • 25,560 △</span></div>
 <div id="hud">
   <b>Su-35 - استتار نیروی هوایی ایران</b><br>
   مثلث‌ها (Triangles): <span id="tris">...</span><br>
@@ -55,6 +56,7 @@
   <div class="row">
     <button id="rot">چرخش خودکار: روشن</button>
     <button id="wire">وایرفریم: خاموش</button>
+    <button id="duck">اردک جوجه</button>
   </div>
 </div>
 
@@ -206,6 +208,13 @@ if (params.get('load') === 'obj') {
 
 const rotBtn = document.getElementById('rot');
 const wireBtn = document.getElementById('wire');
+const duckBtn = document.getElementById('duck');
+const duckBanner = document.getElementById('duckBanner');
+duckBtn.onclick = () => {
+  const show = duckBanner.style.display === 'none';
+  duckBanner.style.display = show ? 'block' : 'none';
+  duckBtn.textContent = show ? 'اردک جوجه ✓' : 'اردک جوجه';
+};
 document.querySelectorAll('.views button').forEach((b) => {
   b.onclick = () => setView(b.dataset.view);
 });
