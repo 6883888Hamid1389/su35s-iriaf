@@ -48,11 +48,12 @@ function table(xs, ys, x) {
   return ys[n - 1];
 }
 
-const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 90, 110, 150, 180];
-const CL_T = [0.00, 0.30, 0.55, 0.78, 0.96, 1.10, 1.20, 1.18, 1.10, 0.92, 0.75, 0.60, 0.50, 0.42, 0.30, 0.12, 0.00];
-const CD_T = [0.02, 0.03, 0.05, 0.08, 0.13, 0.20, 0.30, 0.45, 0.65, 1.00, 1.40, 1.80, 2.20, 2.60, 3.20, 4.00, 4.50];
-// Cm0: negative = nose-down restoring; near/above zero at high AoA = post-stall departure.
-export const CM0_T = [0.00, -0.03, -0.06, -0.09, -0.12, -0.14, -0.15, -0.13, -0.09, -0.05, -0.04, -0.08, -0.30, -0.38, -0.36, -0.20, 0.00];
+// Lift and drag vs |AoA|. Attached flow up to the stall (~35 deg), then a
+// flat-plate-like post-stall blend: CL = 2 sin(a) cos(a), CD = 2 sin^2(a).
+// CL is an odd function (negative above 90 deg); CD is even.
+const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
+const CL_T = [0.00, 0.40, 0.78, 1.05, 1.22, 1.32, 1.36, 1.24, 1.12, 1.00, 0.92, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
+const CD_T = [0.02, 0.03, 0.06, 0.10, 0.16, 0.24, 0.36, 0.55, 0.78, 1.00, 1.15, 1.50, 1.80, 1.95, 2.00, 1.95, 1.80, 1.50, 1.00, 0.50, 0.30, 0.14, 0.10];
 
 export const CONST = {
   g: 9.81,
@@ -68,17 +69,21 @@ export const CONST = {
   Cm_de: 1.20,  // elevator pitch effectiveness
   Cl_da: 0.050, // aileron roll effectiveness
   Cn_dr: 0.090, // rudder yaw effectiveness
-  Cm_q: -11,
-  Cl_p: -0.55,
-  Cn_r: -0.18,
-  Cl_beta: -0.10, // dihedral effect
+  // Static pitch stability: nose-down moment as AoA grows above trim.
+  // Attached flow slope (per rad) and gentler post-stall slope (per rad).
+  Cm_alpha: -0.45,
+  Cm_post: -0.04,
+  alphaStallDeg: 35,
+  // Aerodynamic rate damping (per rad of nondimensional rate)
+  Cm_q: -35,
+  Cl_p: -1.0,
+  Cn_r: -0.8,
+  Cl_beta: -0.08, // dihedral effect
   Cn_beta: 0.30,  // weathervane stability
-  alphaCritDeg: 34,
+  alphaCritDeg: 35, // stall buffet starts here
   maxNozzle: 15 * Math.PI / 180,
   nozzleRate: 50 * Math.PI / 180, // rad/s
   tvcLever: 4.2,
-  // Base rotational damping (N*m per rad/s) so high-AoA rotation can be arrested
-  damp: { x: 0.30e6, y: 0.80e6, z: 0.55e6 },
 };
 
 export class FlightModel {
@@ -117,14 +122,21 @@ export class FlightModel {
     const rho = 1.225 * Math.exp(-alt / 8500);
     const qbar = 0.5 * rho * V * V;
 
-    // Coefficients from tables
+    // Lift and drag from tables (attached + post-stall flat-plate blend)
     const sgn = alpha >= 0 ? 1 : -1;
     const CL = sgn * table(A_DEG, CL_T, absDeg);
     const CD = table(A_DEG, CD_T, absDeg);
-    const Cm0 = table(A_DEG, CM0_T, absDeg);
 
-    // Control effectiveness drops at high AoA (wings blanketed)
-    const eff = clamp((95 - absDeg) / 65, 0.50, 1);
+    // Natural pitch stability: nose-down with AoA in attached flow, gentler after stall
+    const stallRad = C.alphaStallDeg * Math.PI / 180;
+    const Cm0 = absDeg <= C.alphaStallDeg
+      ? C.Cm_alpha * alpha
+      : sgn * (C.Cm_alpha * stallRad + C.Cm_post * (Math.abs(alpha) - stallRad));
+
+    // Control effectiveness drops as the wings and tail get blanketed
+    const eff = clamp((125 - absDeg) / 90, 0.25, 1);
+    // Aero rate damping also drops when the tail is in separated flow
+    const dampEff = clamp((120 - absDeg) / 85, 0.4, 1);
 
     const pitch = clamp(inp.pitch || 0, -1, 1);
     const roll = clamp(inp.roll || 0, -1, 1);
@@ -150,9 +162,9 @@ export class FlightModel {
     const rateScale = C.c / (2 * Math.max(V, 10));
     const yawRateScale = C.b / (2 * Math.max(V, 10));
 
-    let tauPitch = qSc * (Cm0 + C.Cm_de * pitch * eff + C.Cm_q * this.omega[1] * rateScale);
-    let tauRoll = qSb * (C.Cl_beta * beta + C.Cl_da * roll * eff + C.Cl_p * this.omega[0] * yawRateScale);
-    let tauYaw = qSb * (C.Cn_beta * beta + C.Cn_dr * yaw * eff + C.Cn_r * this.omega[2] * yawRateScale);
+    let tauPitch = qSc * (Cm0 + C.Cm_de * pitch * eff + C.Cm_q * dampEff * this.omega[1] * rateScale);
+    let tauRoll = qSb * (C.Cl_beta * beta + C.Cl_da * roll * eff + C.Cl_p * dampEff * this.omega[0] * yawRateScale);
+    let tauYaw = qSb * (C.Cn_beta * beta + C.Cn_dr * yaw * eff + C.Cn_r * dampEff * this.omega[2] * yawRateScale);
 
     // Thrust + TVC
     this.throttle = clamp(inp.throttle !== undefined ? inp.throttle : this.throttle, 0, 1);
@@ -178,17 +190,11 @@ export class FlightModel {
     if (absDeg > C.alphaCritDeg && V > 8) {
       const over = (absDeg - C.alphaCritDeg) / 55;
       this.buffet = clamp(over, 0, 1);
-      // Asymmetric wing drop / yaw kick, biased by sideslip and a slow oscillation
+      // Mild asymmetric wing rock / yaw wobble above stall (unsteady flow separation)
       const wob = Math.sin(this.time * 7.3 + beta * 5) * 0.6 + Math.sin(this.time * 2.1) * 0.4;
-      const kick = qSb * 0.035 * over;
-      tauRoll += kick * (beta * 8 + wob);
-      tauYaw += qSb * 0.02 * over * (beta * 6 + wob * 0.5);
+      tauRoll += qSb * 0.010 * over * (beta * 6 + wob);
+      tauYaw += qSb * 0.004 * over * (beta * 4 + wob * 0.5);
     }
-
-    // Base rotational damping
-    tauRoll -= C.damp.x * this.omega[0];
-    tauPitch -= C.damp.y * this.omega[1];
-    tauYaw -= C.damp.z * this.omega[2];
 
     // Total moments -> angular acceleration (Euler's equations, diagonal inertia)
     const I = [C.Ixx, C.Iyy, C.Izz];
