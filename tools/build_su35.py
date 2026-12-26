@@ -389,18 +389,18 @@ FUS = [
     (-5.60, 1.760, -0.02, 0.260, 1.60, -0.720, 0.70, True),
     (-6.70, 1.850, -0.04, 0.220, 1.72, -0.650, 0.72, True),
     (-7.35, 1.830, -0.05, 0.180, 1.68, -0.600, 0.70, True),
-    # tail boom between the nozzles
-    (-7.80, 1.380, None, 0.110, None, -0.560, None, False),
-    (-8.40, 0.460, None, 0.120, None, -0.550, None, False),
-    (-9.10, 0.340, None, 0.090, None, -0.530, None, False),
-    (-9.70, 0.310, None, 0.050, None, -0.490, None, False),
-    (-10.10, 0.300, None, 0.000, None, -0.450, None, False),
-    (-10.34, 0.240, None, -0.060, None, -0.390, None, False),
-    (-10.48, 0.150, None, -0.150, None, -0.320, None, False),
-    (-10.55, 0.060, None, -0.220, None, -0.280, None, False),
+    # tail boom between the nozzles (real 3D volume, flat top, sloped sides)
+    (-7.80, 1.380, 0.02, 0.120, 1.20, -0.560, 0.90, True),
+    (-8.40, 0.900, 0.00, 0.110, 0.80, -0.550, 0.60, True),
+    (-9.10, 0.550, -0.02, 0.090, 0.50, -0.530, 0.45, True),
+    (-9.70, 0.380, -0.04, 0.050, 0.35, -0.490, 0.30, True),
+    (-10.10, 0.300, -0.05, 0.000, 0.28, -0.450, 0.26, True),
+    (-10.34, 0.240, -0.06, -0.060, 0.22, -0.390, 0.20, True),
+    (-10.48, 0.150, -0.07, -0.150, 0.14, -0.320, 0.13, True),
+    (-10.55, 0.060, -0.08, -0.220, 0.06, -0.280, 0.06, True),
 ]
 TAIL_TIP = (0.0, -0.255, -10.58)
-FUS_SEG = 72
+FUS_SEG = 200
 
 # Radome: circular tangent ogive. Length 2.5 m, base radius 0.64 m, sharp tip.
 RAD_BASE_Z, RAD_TIP_Z, RAD_R = 8.45, 10.95, 0.640
@@ -466,14 +466,14 @@ def build_fuselage():
             a, b, c, d = ra[i], ra[j], rb[j], rb[i]
             cen = centroid(a, b, c)
             yc = rad_axis_y(RAD_TIP_Z - cen[2])
-            quad_sub("radome_nose", lambda c: "radome", a, b, c, d, (cen[0], cen[1] - yc, 0.0), depth=1)
+            quad("radome_nose", "radome", a, b, c, d, (cen[0], cen[1] - yc, 0.0))
     for i in range(FUS_SEG):
         j = (i + 1) % FUS_SEG
         tri("radome_nose", "radome", rad_rings[0][i], rad_rings[0][j], NOSE_TIP, (0, 0, 1))
 
     # Pitot boom ahead of the tip (thin dark rod along the radome axis).
     prof = [(11.40, 0.006), (11.31, 0.013), (11.10, 0.017), (10.92, 0.024)]
-    pseg = 8
+    pseg = 12
     prings, pcen = [], []
     for (z, r) in prof:
         yc = RAD_TIP_Y
@@ -507,9 +507,9 @@ def build_fuselage():
             cen = centroid(a, b, c)
             want = (cen[0], cen[1] - yc, 0.0)
             if cen[2] > -10.48 and cen[1] > -0.42:
-                quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=1)
+                quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=0)
             else:
-                quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=1)
+                quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=0)
     for i in range(FUS_SEG):
         j = (i + 1) % FUS_SEG
         tri("fuselage", "metal_dark", rings[-1][i], rings[-1][j], TAIL_TIP, (0, 0, -1))
@@ -520,17 +520,17 @@ def build_fuselage():
 # ---------------------------------------------------------------------------
 CANOPY = [
     # z, half_width, y_top, y_bottom
-    (7.45, 0.050, 0.690, 0.640),
-    (7.15, 0.250, 0.920, 0.640),
-    (6.75, 0.400, 1.120, 0.640),
-    (6.35, 0.490, 1.260, 0.640),
-    (5.90, 0.520, 1.320, 0.640),
-    (5.40, 0.520, 1.310, 0.650),
-    (4.90, 0.490, 1.210, 0.660),
-    (4.50, 0.400, 1.030, 0.680),
-    (4.20, 0.220, 0.880, 0.700),
+    (7.45, 0.050, 0.640, 0.600),
+    (7.15, 0.240, 0.820, 0.620),
+    (6.75, 0.380, 0.980, 0.620),
+    (6.35, 0.460, 1.080, 0.620),
+    (5.90, 0.490, 1.120, 0.620),
+    (5.40, 0.490, 1.100, 0.630),
+    (4.90, 0.460, 1.000, 0.640),
+    (4.50, 0.370, 0.860, 0.660),
+    (4.20, 0.200, 0.740, 0.680),
 ]
-CAN_SEG = 48
+CAN_SEG = 160
 
 
 def canopy_sec(z):
@@ -569,14 +569,14 @@ def build_canopy():
             j = (i + 1) % CAN_SEG
             a, b, c, d = ra[i], ra[j], rb[j], rb[i]
             cen = centroid(a, b, c)
-            quad_sub("canopy", lambda c: "canopy", a, b, c, d, (cen[0], cen[1] - yc, 0.0), depth=1)
+            quad_sub("canopy", lambda c: "canopy", a, b, c, d, (cen[0], cen[1] - yc, 0.0), depth=0)
     for i in range(CAN_SEG):
         j = (i + 1) % CAN_SEG
-        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.66, 7.46), (0, 0, 1))
-        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.80, 4.10), (0, 0, -1))
+        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.62, 7.46), (0, 0, 1))
+        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.72, 4.10), (0, 0, -1))
     # canopy frame hoop (windshield arch) - thin strip, lighter colour
     # OLS-35 IRST ball (offset to starboard, ahead of windshield)
-    sphere("ols", "black", (0.20, 0.735, 7.78), 0.085, seg=8, rows=4)
+    sphere("ols", "black", (0.20, 0.68, 7.78), 0.085, seg=12, rows=6)
 
 
 def sphere(part, mat, c, r, seg=8, rows=4):
@@ -621,15 +621,16 @@ def loft_box_z(part, mat, secs, front_mat=None, back_mat=None):
     quad(part, back_mat or mat, rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3], (0, 0, -1))
 
 
-def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0, bot_depth=0):
+def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0, bot_depth=0, camber_fn=None):
     poly = ccw(poly_xz)
     n = len(poly)
     top, bot = [], []
     for (x, z) in poly:
         t = thick_fn(x, z)
-        y = base_y(x, z)
-        top.append((x, y + t, z))
-        bot.append((x, y - t, z))
+        y = base_y(x, z) if callable(base_y) else base_y
+        dt, db = (camber_fn(x, z) if camber_fn else (0.0, 0.0))
+        top.append((x, y + t + dt, z))
+        bot.append((x, y - t + db, z))
     for (ia, ib, ic) in triangulate(poly):
         a, b, c = poly[ia], poly[ib], poly[ic]
         tri_sub(part, top_mat_fn, top[ia], top[ib], top[ic], (0, 1, 0), depth=top_depth)
@@ -663,6 +664,20 @@ def wing_thick(x, z):
     return 0.24 - 0.175 * clamp((x - 2.33) / (7.30 - 2.33))
 
 
+def wing_camber(x, z):
+    if x < 2.30:
+        return (0.0, 0.0)
+    le = 0.17 - (x - 2.33) * 0.895
+    te = -4.98 - (x - 2.33) * 0.248
+    chord = le - te
+    if chord <= 1e-6:
+        return (0.0, 0.0)
+    frac = (le - z) / chord
+    frac = max(0.0, min(1.0, frac))
+    camber = 0.05 * chord * (math.sin(math.pi * frac) ** 1.2)
+    return (camber, camber * 0.35)
+
+
 def build_wing():
     def top_mat(c):
         return camo_mat((c[0], 0.3, c[2]))
@@ -673,7 +688,7 @@ def build_wing():
             return "belly"
         return "camo"
 
-    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=4, bot_depth=3)
+    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=0, bot_depth=0, camber_fn=wing_camber)
     mirror_x("wing_r")
 
 
@@ -768,8 +783,8 @@ def build_vtail():
     for (ia, ib, ic) in triangulate(polyc):
         a, b, c = polyc[ia], polyc[ib], polyc[ic]
         cen = centroid((a[0], a[1], 0), (b[0], b[1], 0), (c[0], c[1], 0))  # (z, y, 0)
-        tri_sub(part, lambda c: "camo", outer[ia], outer[ib], outer[ic], (1, 0.12, 0), depth=2)
-        tri_sub(part, lambda c: "camo", inner[ia], inner[ib], inner[ic], (-1, -0.12, 0), depth=2)
+        tri(part, "camo", outer[ia], outer[ib], outer[ic], (1, 0.12, 0))
+        tri(part, "camo", inner[ia], inner[ib], inner[ic], (-1, -0.12, 0))
     for i in range(n):
         j = (i + 1) % n
         p1, p2 = polyc[i], polyc[j]
@@ -819,7 +834,7 @@ def build_stab():
 
     prism_xz("stab_r", STAB_POLY, base_y, thick,
              lambda c: camo_mat((c[0], -0.4, c[2])), "belly",
-             lambda p1, p2: "camo", top_depth=3, bot_depth=2)
+             lambda p1, p2: "camo", top_depth=0, bot_depth=0)
     mirror_x("stab_r")
 
 
@@ -881,8 +896,7 @@ def build_engines():
                 cen = centroid(a, b, c)
                 want = (cen[0] - cx, cen[1] - cy, 0.0)
                 if cen[1] >= -0.82:
-                    quad_sub(part, lambda c: "belly" if c[1] < -0.82 else camo_mat(c),
-                             a, b, c, d, want, depth=1)
+                    quad(part, "belly" if cen[1] < -0.82 else camo_mat(cen), a, b, c, d, want)
                 else:
                     quad(part, "belly", a, b, c, d, want)
 
@@ -890,7 +904,7 @@ def build_engines():
                [(-1.40, 0.36, 0.30, -0.40), (-2.60, 0.50, 0.46, -0.42),
                 (-3.80, 0.60, 0.56, -0.45), (-5.20, 0.62, 0.60, -0.47),
                 (-7.55, 0.61, 0.60, -0.50)],
-               lambda cen: "belly" if cen[1] < -0.82 else camo_mat(cen))
+               lambda cen: "belly" if cen[1] < -0.82 else camo_mat(cen), seg=64)
 
     # nozzle: petal ring with slight ripple (titanium grey, dark exit lip)
     def noz_mat(cen, want):
@@ -898,16 +912,16 @@ def build_engines():
 
     lathe_z(part, cx, -0.50,
             [(-7.55, 0.585), (-7.75, 0.625), (-8.35, 0.60), (-8.75, 0.56), (-9.00, 0.525)],
-            noz_mat, seg=32, ripple=0.018)
+            noz_mat, seg=64, ripple=0.018)
     # nozzle interior (bright-metal ring then dark chamber)
     lathe_z(part, cx, -0.50, [(-9.00, 0.495), (-8.55, 0.47)],
-            lambda cen, want: "metal_dark", seg=32, inward=True)
+            lambda cen, want: "metal_dark", seg=64, inward=True)
     lathe_z(part, cx, -0.50, [(-8.55, 0.47), (-8.15, 0.32), (-7.90, 0.07)],
-            lambda cen, want: "black", seg=32, inward=True)
-    for i in range(32):
-        j = (i + 1) % 32
-        t0 = 2 * math.pi * i / 32
-        t1 = 2 * math.pi * j / 32
+            lambda cen, want: "black", seg=64, inward=True)
+    for i in range(64):
+        j = (i + 1) % 64
+        t0 = 2 * math.pi * i / 64
+        t1 = 2 * math.pi * j / 64
         tri(part, "black",
             (cx + 0.07 * math.cos(t0), -0.50 + 0.07 * math.sin(t0), -7.90),
             (cx + 0.07 * math.cos(t1), -0.50 + 0.07 * math.sin(t1), -7.90),
@@ -1141,21 +1155,37 @@ def build_panel_lines():
     for xo in (-0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9):
         panel_strip("panel_fus", (xo, 0.4, 7.0), (xo, 0.4, -7.0), 0.012, 0.003)
         panel_strip("panel_fus", (xo, -0.4, 7.0), (xo, -0.4, -7.0), 0.012, 0.003)
+    for xo in (-1.2, -0.9, -0.6, -0.3, 0.0, 0.3, 0.6, 0.9, 1.2):
+        panel_strip("panel_fus", (xo, 0.0, 7.0), (xo, 0.0, -7.0), 0.012, 0.003)
+    # extra circumferential rings
+    for zi in range(-10, 9):
+        z = zi * 0.8
+        if z > 7.5:
+            continue
+        w, yt, yb = fus_section(z) if z < 8.45 else (0.64, 0.62, -0.66)
+        yc = 0.5 * (yt + yb)
+        for s in (-1, 1):
+            panel_strip("panel_fus", (s * (w * 0.92), yc + 0.15, z), (s * (w * 0.92), yc + 0.15, z + 0.01), 0.012, 0.003)
+            panel_strip("panel_fus", (s * (w * 0.92), yc - 0.15, z), (s * (w * 0.92), yc - 0.15, z + 0.01), 0.012, 0.003)
     # wing panel lines (denser chordwise + spanwise)
-    for i in range(12):
-        xc = 2.0 + i * 0.45
-        if xc > 7.0:
+    for i in range(14):
+        xc = 2.0 + i * 0.40
+        if xc > 7.2:
             break
         zte = -4.98 - (xc - 2.33) * (1.22 / (7.30 - 2.33))
         panel_strip("panel_wing_r", (xc, 0.0, 0.0), (xc, 0.0, zte), 0.015, 0.003)
-    for j in range(8):
-        zc = -0.5 - j * 0.6
+        panel_strip("panel_wing_r", (xc, 0.05, 0.0), (xc, 0.05, zte), 0.012, 0.003)
+    for j in range(10):
+        zc = -0.5 - j * 0.55
         panel_strip("panel_wing_r", (2.4, 0.0, zc), (6.8, 0.0, zc), 0.012, 0.003)
+        panel_strip("panel_wing_r", (2.4, 0.06, zc), (6.8, 0.06, zc), 0.010, 0.003)
     # vertical tail denser grid
     for zc in (-4.2, -4.6, -5.0, -5.4, -5.8, -6.2, -6.6, -7.0):
         panel_strip("panel_vt_r", (1.25, 0.8, zc), (1.25, 3.3, zc), 0.012, 0.003)
+        panel_strip("panel_vt_r", (1.32, 0.9, zc), (1.32, 3.2, zc), 0.010, 0.003)
     for yc in (1.2, 1.6, 2.0, 2.4, 2.8, 3.2):
         panel_strip("panel_vt_r", (1.28, yc, -4.2), (1.28, yc, -7.0), 0.012, 0.003)
+        panel_strip("panel_vt_r", (1.20, yc, -4.2), (1.20, yc, -7.0), 0.010, 0.003)
     # vertical tail rudder + rib lines
     for zc in (-4.5, -5.0, -5.5, -6.0, -6.5, -7.0):
         panel_strip("panel_vt_r", (1.30, 1.0, zc), (1.30, 3.2, zc), 0.012, 0.003)
@@ -1252,9 +1282,9 @@ def build_nozzle_detail():
     # ring bands around nozzle
     for z in (-7.6, -7.85, -8.1, -8.4, -8.7):
         r = 0.60
-        for i in range(32):
-            t0 = 2 * math.pi * i / 32
-            t1 = 2 * math.pi * (i + 1) / 32
+        for i in range(64):
+            t0 = 2 * math.pi * i / 64
+            t1 = 2 * math.pi * (i + 1) / 64
             a = (cx + r * math.cos(t0), cy + r * math.sin(t0), z)
             b = (cx + r * math.cos(t1), cy + r * math.sin(t1), z)
             c = (cx + (r + 0.025) * math.cos(t1), cy + (r + 0.025) * math.sin(t1), z + 0.06)
@@ -1281,8 +1311,8 @@ def build_nozzle_blades():
     part = "nozzle_blades_r"
     cx = 1.27
     cy = -0.50
-    for k in range(12):
-        t = 2 * math.pi * k / 12
+    for k in range(24):
+        t = 2 * math.pi * k / 24
         x1 = cx + 0.55 * math.cos(t)
         y1 = cy + 0.55 * math.sin(t)
         x2 = cx + 0.30 * math.cos(t)
