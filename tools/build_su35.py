@@ -335,7 +335,7 @@ def _resample_ring(pts, n):
 def body_ring(z, ws, ys, yt, wt, yb, wb):
     """Rear-fuselage ring: flat-topped spine, sloped sides to shoulder, belly tunnel.
     Resampled to FUS_SEG points."""
-    crown = min(0.06, 0.30 * max(0.0, yt - ys))
+    crown = min(0.03, 0.15 * max(0.0, yt - ys))
     ytk = yt - crown
     d = ytk - ys
     TP, SL, LOW = 8, 10, 8
@@ -519,7 +519,7 @@ def build_fuselage():
 # Canopy (single-seat bubble), plus OLS-35 IRST ball ahead of windshield
 # ---------------------------------------------------------------------------
 CANOPY = [
-    # z, half_width, y_top, y_bottom  (wider bubble, slightly lowered rear)
+    # z, half_width, y_top, y_bottom  (diamond/lozenge bubble canopy)
     (7.45, 0.095, 0.640, 0.600),
     (7.15, 0.285, 0.820, 0.620),
     (6.75, 0.425, 0.980, 0.620),
@@ -548,7 +548,7 @@ def build_canopy_frame(z0, z1, mat="camo"):
     rings = []
     for z in (z0, z1):
         w, yt, yb = canopy_sec(z)
-        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=2.0))
+        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=4.0))
     ra, rb = rings
     yc = 0.5 * (canopy_sec(z0)[1] + canopy_sec(z0)[2])
     for i in range(CAN_SEG):
@@ -561,7 +561,7 @@ def build_canopy_frame(z0, z1, mat="camo"):
 def build_canopy():
     build_canopy_frame(6.64, 6.46)   # windshield arch
     build_canopy_frame(4.40, 4.26)   # rear frame arch
-    rings = [super_ring(z, w, yt, yb, CAN_SEG, p=2.0) for (z, w, yt, yb) in CANOPY]
+    rings = [super_ring(z, w, yt, yb, CAN_SEG, p=4.0) for (z, w, yt, yb) in CANOPY]
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
         yc = 0.25 * (CANOPY[r][2] + CANOPY[r][3] + CANOPY[r + 1][2] + CANOPY[r + 1][3])
@@ -572,8 +572,8 @@ def build_canopy():
             quad_sub("canopy", lambda c: "canopy", a, b, c, d, (cen[0], cen[1] - yc, 0.0), depth=0)
     for i in range(CAN_SEG):
         j = (i + 1) % CAN_SEG
-        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.62, 7.46), (0, 0, 1))
-        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.72, 4.10), (0, 0, -1))
+        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.95, 7.70), (0, 0, 1))
+        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.78, 4.05), (0, 0, -1))
     # canopy frame hoop (windshield arch) - thin strip, lighter colour
     # OLS-35 IRST ball (offset to starboard, ahead of windshield)
     sphere("ols", "black", (0.20, 0.68, 7.78), 0.085, seg=12, rows=6)
