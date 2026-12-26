@@ -316,11 +316,13 @@ FUS = [
     (1.60, 1.230, 0.820, -0.740, 0.52, 0.60),
     (0.00, 1.330, 0.720, -0.720, 0.50, 0.60),   # tunnel between the intakes
     (-1.80, 1.380, 0.560, -0.740, 0.50, 0.58),
-    (-3.60, 1.380, 0.420, -0.800, 0.60, 0.56),
-    (-5.20, 1.230, 0.320, -0.680, 0.72, 0.52),
-    (-6.60, 0.980, 0.240, -0.600, None, None),
-    (-7.60, 0.700, 0.160, -0.580, None, None),  # tail boom narrows between the nacelles
-    (-8.40, 0.460, 0.120, -0.550, None, None),
+    (-3.60, 1.560, 0.420, -0.800, 0.60, None),  # rear deck fairs over the nacelles
+    (-4.60, 1.680, 0.380, -0.770, 0.64, None),
+    (-5.60, 1.780, 0.320, -0.720, 0.70, None),
+    (-6.70, 1.840, 0.240, -0.650, None, None),
+    (-7.35, 1.820, 0.190, -0.600, None, None),
+    (-7.80, 1.380, 0.110, -0.560, None, None),
+    (-8.40, 0.460, 0.120, -0.550, None, None),  # tail boom between the nozzles
     (-9.10, 0.340, 0.090, -0.530, None, None),
     (-9.70, 0.310, 0.050, -0.490, None, None),
     (-10.10, 0.300, 0.000, -0.450, None, None),
@@ -699,19 +701,19 @@ def build_vtail():
 # Horizontal stabilizers (all-moving tailplanes), slight anhedral
 # ---------------------------------------------------------------------------
 STAB_POLY = [
-    (2.00, -4.89),   # root LE (buried in nacelle)
+    (1.70, -4.89),   # root LE (buried in the rear body)
     (4.91, -8.39),   # tip LE
     (4.18, -9.22),   # tip TE
-    (2.00, -7.47),   # root TE (buried)
+    (1.70, -7.47),   # root TE (buried)
 ]
 
 
 def build_stab():
     def base_y(x, z):
-        return -0.28 - 0.045 * clamp((x - 2.0) / 2.91)
+        return -0.28 - 0.045 * clamp((x - 1.70) / 3.21)
 
     def thick(x, z):
-        return 0.13 - 0.085 * clamp((x - 2.0) / 2.91)
+        return 0.13 - 0.085 * clamp((x - 1.70) / 3.21)
 
     prism_xz("stab_r", STAB_POLY, base_y, thick,
              lambda c: camo_mat((c[0], -0.4, c[2])), "belly",

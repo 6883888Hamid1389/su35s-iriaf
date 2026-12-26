@@ -1,11 +1,11 @@
 {
-  "triangles": 3406,
-  "vertices_flat": 10218,
+  "triangles": 3502,
+  "vertices_flat": 10506,
   "per_material": {
     "radome": 456,
     "metal_dark": 426,
-    "camo": 972,
-    "belly": 664,
+    "camo": 1030,
+    "belly": 702,
     "canopy": 216,
     "black": 252,
     "green": 4,
@@ -16,7 +16,7 @@
   "per_part": {
     "radome_nose": 456,
     "pitot": 42,
-    "fuselage": 984,
+    "fuselage": 1080,
     "canopy": 216,
     "ols": 48,
     "wing_r": 60,
