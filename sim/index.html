@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Su-35 - تست فیزیک پرواز</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e141b; touch-action: none; }
+  body { font-family: Tahoma, sans-serif; color: #e8eef5; user-select: none; -webkit-user-select: none; }
+  #cv { position: fixed; inset: 0; display: block; touch-action: none; }
+  #hud {
+    position: fixed; top: 10px; right: 10px; padding: 10px 12px;
+    background: rgba(10,18,28,.72); border: 1px solid rgba(130,180,220,.25);
+    border-radius: 10px; font-size: 12px; line-height: 1.75; min-width: 150px;
+    backdrop-filter: blur(6px); pointer-events: none;
+  }
+  #hud b { color: #9fd0f0; }
+  #hud .warn { color: #ff8a6a; font-weight: bold; }
+  #hud .ok { color: #7be08a; }
+  #hint {
+    position: fixed; top: 10px; left: 8px; padding: 8px 9px; max-width: 168px;
+    background: rgba(10,18,28,.6); border: 1px solid rgba(130,180,220,.18);
+    border-radius: 10px; font-size: 11px; line-height: 1.7; opacity: .9; pointer-events: none;
+  }
+  #dpad {
+    position: fixed; left: 14px; bottom: 16px; display: grid; gap: 6px;
+    grid-template-columns: 46px 46px 46px; grid-template-rows: 46px 46px 46px;
+    grid-template-areas: ". up ." "left . right" ". down .";
+  }
+  #dpad button { width: 46px; height: 46px; font-size: 16px; border-radius: 10px; }
+  #dpad button[data-k="up"] { grid-area: up; }
+  #dpad button[data-k="down"] { grid-area: down; }
+  #dpad button[data-k="left"] { grid-area: left; }
+  #dpad button[data-k="right"] { grid-area: right; }
+  #bottom {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; flex-direction: column; gap: 8px; align-items: center; width: 190px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; }
+  button {
+    font-family: inherit; font-size: 13px; color: #e8eef5; cursor: pointer;
+    background: rgba(30,55,80,.82); border: 1px solid rgba(130,180,220,.35);
+    border-radius: 9px; padding: 9px 12px; touch-action: none;
+  }
+  button:hover { background: rgba(45,85,125,.92); }
+  button.on { background: rgba(60,130,80,.88); border-color: rgba(130,230,150,.5); }
+  #thrWrap { display: flex; align-items: center; gap: 8px; width: 100%; }
+  #thrWrap span { font-size: 11px; min-width: 62px; }
+  input[type=range] { flex: 1; accent-color: #6fb4e8; height: 24px; }
+  #dpadLabel { position: fixed; left: 14px; bottom: 170px; font-size: 10px; opacity: .65; line-height: 1.6; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud">
+  <div><b>Su-35 — تست فیزیک</b></div>
+  <div>سرعت: <span id="spd">0</span> km/h</div>
+  <div>ارتفاع: <span id="alt">0</span> m</div>
+  <div>AoA: <span id="aoa">0</span>° &nbsp; β: <span id="beta">0</span>°</div>
+  <div>پیچ: <span id="pitch">0</span>° &nbsp; رول: <span id="roll">0</span>°</div>
+  <div>گاز: <span id="thr">0</span>% &nbsp; نازل: <span id="noz">0</span>°</div>
+  <div>TVC: <span id="tvcs">خاموش</span></div>
+  <div id="status" class="ok">پرواز عادی</div>
+</div>
+
+<div id="hint">
+  کشیدن انگشت روی صفحه = چرخش (مقدار کشیدن = مقدار چرخش).<br>
+  رها کردن = برگشت به صفر.<br>
+  دکمه‌ها: ↓ دماغه بالا، ↑ دماغه پایین، ←/→ غلت.<br>
+  کیبورد: کلیدها ←/→/↑/↓، Q/E یاو، T حداقل/حداکثر گاز، V TVC، R ریست.
+</div>
+
+<div id="dpadLabel">کنترل دقیق</div>
+<div id="dpad">
+  <button data-k="up" title="دماغه پایین">↑</button>
+  <button data-k="left" title="غلت به چپ">←</button>
+  <button data-k="right" title="غلت به راست">→</button>
+  <button data-k="down" title="دماغه بالا">↓</button>
+</div>
+
+<div id="bottom">
+  <div id="thrWrap"><span>گاز: <b id="thrLabel">70</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="70"></div>
+  <div class="row">
+    <button id="tvcBtn">TVC: خاموش</button>
+    <button id="resetBtn">ریست</button>
+  </div>
+</div>
+
+<script type="module">
+import { FlightModel, clamp } from './physics.js';
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const model = new FlightModel();
+const FIXED = 1 / 120;
+let acc = 0, lastT = performance.now();
+
+// --- Inputs ---
+const input = {
+  dragPitch: 0, dragRoll: 0, dragging: false, sx: 0, sy: 0,
+  kb: { pitch: 0, roll: 0, yaw: 0 },
+  dp: { up: false, down: false, left: false, right: false }, // up/nose-down, down/nose-up
+  throttle: 0.7,
+  tvc: false,
+};
+const MAXDRAG = 130; // px for full deflection
+
+function curve(x) {
+  const s = Math.sign(x);
+  const a = Math.min(Math.abs(x), 1);
+  return s * Math.pow(a, 1.4);
+}
+
+// Drag on the canvas = direct control deflection
+cv.addEventListener('pointerdown', (e) => {
+  input.dragging = true; input.sx = e.clientX; input.sy = e.clientY;
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!input.dragging) return;
+  // drag up (dy<0) => nose up (pitch+); drag right => roll right (roll+)
+  const dx = e.clientX - input.sx;
+  const dy = e.clientY - input.sy;
+  input.dragRoll = clamp(dx / MAXDRAG, -1, 1);
+  input.dragPitch = clamp(-dy / MAXDRAG, -1, 1);
+});
+function endDrag(e) {
+  input.dragging = false; input.dragPitch = 0; input.dragRoll = 0;
+}
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+cv.addEventListener('pointerleave', (e) => { if (input.dragging) endDrag(e); });
+
+// D-pad hold buttons
+document.querySelectorAll('#dpad button').forEach((b) => {
+  const k = b.dataset.k;
+  const on = () => { input.dp[k] = true; b.classList.add('on'); };
+  const off = () => { input.dp[k] = false; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); on(); b.setPointerCapture(e.pointerId); });
+  b.addEventListener('pointerup', off);
+  b.addEventListener('pointercancel', off);
+  b.addEventListener('pointerleave', off);
+});
+
+// Throttle + TVC + reset
+const thrSlider = document.getElementById('thrSlider');
+const thrLabel = document.getElementById('thrLabel');
+thrSlider.addEventListener('input', () => {
+  input.throttle = Number(thrSlider.value) / 100;
+  thrLabel.textContent = thrSlider.value;
+});
+const tvcBtn = document.getElementById('tvcBtn');
+function refreshTvcBtn() {
+  tvcBtn.textContent = 'TVC: ' + (input.tvc ? 'روشن' : 'خاموش');
+  tvcBtn.classList.toggle('on', input.tvc);
+}
+tvcBtn.onclick = () => { input.tvc = !input.tvc; refreshTvcBtn(); };
+document.getElementById('resetBtn').onclick = () => {
+  model.reset(); input.dragPitch = input.dragRoll = 0; trail.length = 0;
+  input.throttle = 0.7; thrSlider.value = 70; thrLabel.textContent = '70';
+};
+
+// Keyboard (desktop testing)
+const keys = {};
+window.addEventListener('keydown', (e) => {
+  keys[e.key] = true;
+  if (e.key === 'r' || e.key === 'R') document.getElementById('resetBtn').click();
+  if (e.key === 'v' || e.key === 'V') { input.tvc = !input.tvc; refreshTvcBtn(); }
+  if (e.key === 't' || e.key === 'T') {
+    input.throttle = input.throttle > 0.5 ? 0 : 1;
+    thrSlider.value = Math.round(input.throttle * 100); thrLabel.textContent = thrSlider.value;
+  }
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+function readInputs() {
+  let pitch = curve(input.dragPitch);
+  let roll = curve(input.dragRoll);
+  let yaw = 0;
+  // D-pad: down => nose up, up => nose down
+  if (input.dp.down) pitch += 1;
+  if (input.dp.up) pitch -= 1;
+  if (input.dp.right) roll += 1;
+  if (input.dp.left) roll -= 1;
+  // keyboard arrows mirror the D-pad; Q/E yaw
+  if (keys['ArrowDown']) pitch += 1;
+  if (keys['ArrowUp']) pitch -= 1;
+  if (keys['ArrowRight']) roll += 1;
+  if (keys['ArrowLeft']) roll -= 1;
+  if (keys['q'] || keys['Q']) yaw -= 1;
+  if (keys['e'] || keys['E']) yaw += 1;
+  return {
+    pitch: clamp(pitch, -1, 1),
+    roll: clamp(roll, -1, 1),
+    yaw: clamp(yaw, -1, 1),
+    throttle: input.throttle,
+    tvc: input.tvc,
+  };
+}
+
+// --- Telemetry DOM ---
+const el = (id) => document.getElementById(id);
+const els = {
+  spd: el('spd'), alt: el('alt'), aoa: el('aoa'), beta: el('beta'),
+  pitch: el('pitch'), roll: el('roll'), thr: el('thr'), noz: el('noz'),
+  tvcs: el('tvcs'), status: el('status'),
+};
+
+// --- Simple side-profile trail ---
+const trail = [];
+let trailTimer = 0;
+
+function draw(t, T) {
+  const cx = W / 2, cy = H / 2;
+  ctx.clearRect(0, 0, W, H);
+
+  // Artificial horizon (sky/ground) rotated by roll, shifted by pitch
+  const rollRad = (T.rollDeg || 0) * Math.PI / 180;
+  const pitchRad = (T.pitchDeg || 0) * Math.PI / 180;
+  const pxPerRad = Math.min(W, H) * 0.9;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-rollRad);
+  const horizonY = Math.tan(clamp(pitchRad, -1.2, 1.2)) * pxPerRad;
+  // sky and ground
+  ctx.fillStyle = '#152c42';
+  ctx.fillRect(-W * 2, -H * 3 + horizonY, W * 4, H * 3);
+  ctx.fillStyle = '#2b2a22';
+  ctx.fillRect(-W * 2, horizonY, W * 4, H * 3);
+  // horizon line
+  ctx.strokeStyle = 'rgba(160,210,240,.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-W * 2, horizonY); ctx.lineTo(W * 2, horizonY); ctx.stroke();
+  // pitch ladder
+  ctx.strokeStyle = 'rgba(200,225,245,.25)';
+  ctx.lineWidth = 1;
+  ctx.font = '11px Tahoma';
+  ctx.fillStyle = 'rgba(200,225,245,.55)';
+  ctx.textAlign = 'center';
+  for (let d = -60; d <= 60; d += 10) {
+    if (d === 0) continue;
+    const y = horizonY - d * (pxPerRad * Math.PI / 180);
+    const w = 70;
+    ctx.beginPath(); ctx.moveTo(-w, y); ctx.lineTo(w, y); ctx.stroke();
+    ctx.fillText(d + '°', 60, y - 4);
+  }
+  ctx.restore();
+
+  // Center aircraft/fixed reticle
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = '#f2d24a';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-46, 0); ctx.lineTo(-16, 0); ctx.lineTo(-8, 8); ctx.moveTo(46, 0); ctx.lineTo(16, 0); ctx.lineTo(8, 8);
+  ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  // Velocity vector marker relative to nose: beta -> x, alpha -> y (down)
+  const vs = Math.min(W, H) * 0.9 * Math.PI / 180;
+  const vx = cx + clamp(T.betaDeg, -60, 60) * vs;
+  const vy = cy + clamp(T.alphaDeg, -120, 120) * vs;
+  ctx.save();
+  ctx.strokeStyle = '#7be08a';
+  ctx.fillStyle = 'rgba(123,224,138,.2)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(vx, vy, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(vx - 14, vy); ctx.lineTo(vx - 8, vy);
+  ctx.moveTo(vx + 8, vy); ctx.lineTo(vx + 14, vy);
+  ctx.moveTo(vx, vy - 8); ctx.lineTo(vx, vy - 14);
+  ctx.stroke();
+  ctx.restore();
+
+  // AoA arc label near center
+  ctx.fillStyle = 'rgba(232,238,245,.85)';
+  ctx.font = '12px Tahoma';
+  ctx.textAlign = 'left';
+  ctx.fillText('AoA ' + T.alphaDeg.toFixed(0) + '°', cx + 14, cy - 14);
+
+  // Side profile box (altitude vs forward distance)
+  const bx = W - 190, by = Math.min(H - 150, 225), bw = 180, bh = 120;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,18,28,.6)';
+  ctx.strokeStyle = 'rgba(130,180,220,.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(159,208,240,.8)';
+  ctx.font = '10px Tahoma';
+  ctx.textAlign = 'left';
+  ctx.fillText('نمای کنار', bx + 8, by + 14);
+  // using trail of [fwd, alt]
+  if (trail.length > 1) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of trail) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    const spanX = Math.max(maxX - minX, 500), spanY = Math.max(maxY - minY, 300);
+    const mapX = (x) => bx + 12 + ((x - minX) / spanX) * (bw - 24);
+    const mapY = (y) => by + bh - 12 - ((y - minY) / spanY) * (bh - 34);
+    ctx.strokeStyle = '#6fb4e8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < trail.length; i++) {
+      const px = mapX(trail[i][0]), py = mapY(trail[i][1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    // nose direction at current point
+    const last = trail[trail.length - 1];
+    const nx = mapX(last[0]), ny = mapY(last[1]);
+    const ang = -(T.pitchDeg || 0) * Math.PI / 180;
+    ctx.strokeStyle = '#f2d24a';
+    ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(nx + Math.cos(ang) * 18, ny + Math.sin(ang) * 18); ctx.stroke();
+    ctx.fillStyle = '#f2d24a'; ctx.beginPath(); ctx.arc(nx, ny, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+
+  // Buffet shake (visual only)
+  if (T.buffet > 0.05) {
+    ctx.fillStyle = 'rgba(255,120,80,' + (0.08 + 0.12 * T.buffet) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function updateHud(T) {
+  els.spd.textContent = T.spdKmh.toFixed(0);
+  els.alt.textContent = T.alt.toFixed(0);
+  els.aoa.textContent = T.alphaDeg.toFixed(0);
+  els.beta.textContent = T.betaDeg.toFixed(0);
+  els.pitch.textContent = T.pitchDeg.toFixed(0);
+  els.roll.textContent = T.rollDeg.toFixed(0);
+  els.thr.textContent = Math.round(T.throttle * 100);
+  els.noz.textContent = T.nozzlePitchDeg.toFixed(0);
+  els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
+  if (T.alphaDeg > 34) {
+    els.status.textContent = 'استال / مانور بالا';
+    els.status.className = 'warn';
+  } else {
+    els.status.textContent = 'پرواز عادی';
+    els.status.className = 'ok';
+  }
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - lastT) / 1000;
+  lastT = now;
+  if (dt > 0.1) dt = 0.1;
+  acc += dt;
+  let steps = 0;
+  const inp = readInputs();
+  while (acc >= FIXED && steps < 10) {
+    model.step(FIXED, inp);
+    acc -= FIXED;
+    steps++;
+    trailTimer += FIXED;
+    if (trailTimer >= 0.1) {
+      trailTimer = 0;
+      trail.push([model.pos[0], -model.pos[2]]);
+      if (trail.length > 320) trail.shift();
+    }
+  }
+  if (steps === 10) acc = 0;
+  const T = model.telemetry();
+  // buffet jitter
+  if (T.buffet > 0.05) {
+    ctx.save();
+    ctx.translate((Math.random() - 0.5) * 5 * T.buffet, (Math.random() - 0.5) * 5 * T.buffet);
+    draw(now / 1000, T);
+    ctx.restore();
+  } else {
+    draw(now / 1000, T);
+  }
+  updateHud(T);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
