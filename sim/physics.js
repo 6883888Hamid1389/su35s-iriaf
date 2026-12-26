@@ -52,7 +52,7 @@ function table(xs, ys, x) {
 // flat-plate-like post-stall blend: CL = 2 sin(a) cos(a), CD = 2 sin^2(a).
 // CL is an odd function (negative above 90 deg); CD is even.
 const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
-const CL_T = [0.00, 0.40, 0.78, 1.05, 1.22, 1.32, 1.36, 1.24, 1.12, 1.00, 0.92, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
+const CL_T = [0.00, 0.47, 0.92, 1.24, 1.44, 1.56, 1.60, 1.45, 1.25, 1.05, 0.94, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
 const CD_T = [0.02, 0.03, 0.06, 0.10, 0.16, 0.24, 0.36, 0.55, 0.78, 1.00, 1.15, 1.50, 1.80, 1.95, 2.00, 1.95, 1.80, 1.50, 1.00, 0.50, 0.30, 0.14, 0.10];
 
 export const CONST = {
@@ -67,8 +67,9 @@ export const CONST = {
   Tmax: 290000,
   Tidle: 20000,
   Cm_de: 1.20,  // elevator pitch effectiveness
-  Cl_da: 0.050, // aileron roll effectiveness
+  Cl_da: 0.085, // aileron roll effectiveness
   Cn_dr: 0.090, // rudder yaw effectiveness
+  fcsGain: 18,  // fly-by-wire rate-tracking gain (1/s)
   // Static pitch stability: nose-down moment as AoA grows above trim.
   // Attached flow slope (per rad) and gentler post-stall slope (per rad).
   Cm_alpha: -0.45,
@@ -138,9 +139,9 @@ export class FlightModel {
     // Aero rate damping also drops when the tail is in separated flow
     const dampEff = clamp((120 - absDeg) / 85, 0.4, 1);
 
-    const pitch = clamp(inp.pitch || 0, -1, 1);
-    const roll = clamp(inp.roll || 0, -1, 1);
-    const yaw = clamp(inp.yaw || 0, -1, 1);
+    let pitch = clamp(inp.pitch || 0, -1, 1);
+    let roll = clamp(inp.roll || 0, -1, 1);
+    let yaw = clamp(inp.yaw || 0, -1, 1);
 
     // Aerodynamic forces in body frame
     const vhat = V > 1 ? [vb[0] / V, vb[1] / V, vb[2] / V] : [1, 0, 0];
@@ -161,6 +162,30 @@ export class FlightModel {
     const qSb = qbar * C.S * C.b;
     const rateScale = C.c / (2 * Math.max(V, 10));
     const yawRateScale = C.b / (2 * Math.max(V, 10));
+
+    // Fly-by-wire rate command: inp.rates = { roll, pitch, yaw } in body rad/s.
+    // The FCS trims out the natural moments and commands the surfaces to track
+    // the wanted body rates, so zero rate holds attitude and zero stick is trimmed.
+    if (inp.rates) {
+      const rt = inp.rates;
+      const K = C.fcsGain;
+      const w = this.omega;
+      const dP = qSc * C.Cm_de * eff;
+      const dR = qSb * C.Cl_da * eff;
+      const dY = qSb * C.Cn_dr * eff;
+      if (dP > 10) {
+        const base = qSc * (Cm0 + C.Cm_q * dampEff * w[1] * rateScale);
+        pitch = clamp((C.Iyy * K * ((rt.pitch || 0) - w[1]) - base) / dP, -1, 1);
+      } else pitch = 0;
+      if (dR > 10) {
+        const base = qSb * (C.Cl_beta * beta + C.Cl_p * dampEff * w[0] * yawRateScale);
+        roll = clamp((C.Ixx * K * ((rt.roll || 0) - w[0]) - base) / dR, -1, 1);
+      } else roll = 0;
+      if (dY > 10) {
+        const base = qSb * (C.Cn_beta * beta + C.Cn_r * dampEff * w[2] * yawRateScale);
+        yaw = clamp((C.Izz * K * ((rt.yaw || 0) - w[2]) - base) / dY, -1, 1);
+      } else yaw = 0;
+    }
 
     let tauPitch = qSc * (Cm0 + C.Cm_de * pitch * eff + C.Cm_q * dampEff * this.omega[1] * rateScale);
     let tauRoll = qSb * (C.Cl_beta * beta + C.Cl_da * roll * eff + C.Cl_p * dampEff * this.omega[0] * yawRateScale);
