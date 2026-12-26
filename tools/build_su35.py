@@ -497,7 +497,7 @@ def build_fuselage():
         if tent:
             rings.append(body_ring(z, w, ys, yt, wt, yb, wb))
         else:
-            rings.append(super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb, w_top=wt))
+            rings.append(super_ring(z, w, yt, yb, FUS_SEG, p=2.0, w_bot=wb, w_top=wt))
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
         yc = 0.25 * (FUS[r][3] + FUS[r][5] + FUS[r + 1][3] + FUS[r + 1][5])
@@ -548,7 +548,7 @@ def build_canopy_frame(z0, z1, mat="camo"):
     rings = []
     for z in (z0, z1):
         w, yt, yb = canopy_sec(z)
-        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=6.0))
+        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=2.0))
     ra, rb = rings
     yc = 0.5 * (canopy_sec(z0)[1] + canopy_sec(z0)[2])
     for i in range(CAN_SEG):
@@ -561,7 +561,7 @@ def build_canopy_frame(z0, z1, mat="camo"):
 def build_canopy():
     build_canopy_frame(6.64, 6.46)   # windshield arch
     build_canopy_frame(4.40, 4.26)   # rear frame arch
-    rings = [super_ring(z, w, yt, yb, CAN_SEG, p=6.0) for (z, w, yt, yb) in CANOPY]
+    rings = [super_ring(z, w, yt, yb, CAN_SEG, p=2.0) for (z, w, yt, yb) in CANOPY]
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
         yc = 0.25 * (CANOPY[r][2] + CANOPY[r][3] + CANOPY[r + 1][2] + CANOPY[r + 1][3])
@@ -572,8 +572,8 @@ def build_canopy():
             quad_sub("canopy", lambda c: "canopy", a, b, c, d, (cen[0], cen[1] - yc, 0.0), depth=0)
     for i in range(CAN_SEG):
         j = (i + 1) % CAN_SEG
-        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 1.10, 7.85), (0, 0, 1))
-        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.72, 3.95), (0, 0, -1))
+        tri("canopy", "canopy", rings[0][i], rings[0][j], (0, 0.80, 7.60), (0, 0, 1))
+        tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.68, 3.90), (0, 0, -1))
     # canopy frame hoop (windshield arch) - thin strip, lighter colour
     # OLS-35 IRST ball (offset to starboard, ahead of windshield)
     sphere("ols", "black", (0.20, 0.68, 7.78), 0.085, seg=12, rows=6)
