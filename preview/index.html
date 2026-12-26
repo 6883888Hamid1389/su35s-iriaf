@@ -124,7 +124,8 @@ function setView(name) {
   const box = new THREE.Box3().setFromObject(model);
   const c = box.getCenter(new THREE.Vector3());
   const s = box.getSize(new THREE.Vector3());
-  const d = Math.max(s.x, s.y, s.z);
+  // On portrait phone screens the horizontal view is narrow, so pull back.
+  const d = Math.max(s.x, s.y, s.z) * Math.max(1, 1.0 / camera.aspect);
   controls.target.copy(c);
   pad.visible = false;
   camera.up.set(0, 1, 0);
@@ -162,7 +163,7 @@ function onLoaded(root) {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   controls.target.copy(center);
-  const dist = Math.max(size.x, size.y, size.z) * 1.15;
+  const dist = Math.max(size.x, size.y, size.z) * 1.15 * Math.max(1, 1.0 / camera.aspect);
   camera.position.set(center.x + dist * 0.65, center.y + dist * 0.35, center.z + dist * 0.72);
   controls.update();
   if (params.get('view')) setView(params.get('view'));
