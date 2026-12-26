@@ -372,10 +372,10 @@ FUS = [
     # z, half_width, shoulder_y, y_top, top_half_width, y_bottom, belly_half_width, tent
     (8.45, 0.640, None, 0.620, None, -0.675, None, False),   # radome base (round, axis y=-0.02)
     (8.05, 0.665, None, 0.645, None, -0.700, None, False),
-    (7.35, 0.700, None, 0.680, None, -0.735, None, False),   # windshield front
-    (6.55, 0.760, None, 0.740, None, -0.835, None, False),
-    (5.60, 0.840, None, 0.780, None, -0.915, None, False),
-    (4.60, 0.920, None, 0.830, 0.65, -0.955, 0.80, False),
+    (7.35, 0.700, None, 0.680, None, -0.660, None, False),   # windshield front
+    (6.55, 0.760, None, 0.740, None, -0.750, None, False),
+    (5.60, 0.840, None, 0.780, None, -0.830, None, False),
+    (4.60, 0.920, None, 0.830, 0.65, -0.870, 0.80, False),
     # Behind the canopy: narrow spine on top, sides sloping out to the wing-top
     # shoulder, belly tunnel between the intakes. Front-of-engine deck raised.
     (4.20, 0.930, 0.06, 0.910, 0.55, -0.945, 0.74, True),
@@ -392,21 +392,21 @@ FUS = [
     # tail boom between the nozzles (real 3D volume, flat top, sloped sides)
     (-7.80, 1.380, 0.02, 0.120, 1.20, -0.560, 0.90, True),
     (-8.40, 0.900, 0.00, 0.100, 0.80, -0.550, 0.60, True),
-    (-9.10, 0.550, -0.02, 0.080, 0.50, -0.530, 0.45, True),
-    (-9.70, 0.380, -0.04, 0.040, 0.35, -0.490, 0.30, True),
-    (-10.10, 0.300, -0.05, -0.010, 0.28, -0.450, 0.26, True),
-    (-10.34, 0.240, -0.06, -0.070, 0.22, -0.390, 0.20, True),
-    (-10.48, 0.150, -0.07, -0.160, 0.14, -0.320, 0.13, True),
-    (-10.55, 0.060, -0.08, -0.230, 0.06, -0.280, 0.06, True),
+    (-9.10, 0.550, -0.04, 0.040, 0.50, -0.550, 0.45, True),
+    (-9.70, 0.380, -0.08, -0.020, 0.35, -0.530, 0.30, True),
+    (-10.10, 0.300, -0.12, -0.090, 0.28, -0.520, 0.26, True),
+    (-10.34, 0.240, -0.16, -0.170, 0.22, -0.490, 0.20, True),
+    (-10.48, 0.150, -0.19, -0.290, 0.14, -0.430, 0.13, True),
+    (-10.55, 0.060, -0.21, -0.380, 0.06, -0.400, 0.06, True),
 ]
-TAIL_TIP = (0.0, -0.285, -10.58)
+TAIL_TIP = (0.0, -0.420, -10.58)
 FUS_SEG = 200
 
 # Radome: circular tangent ogive. Length 2.5 m, base radius 0.64 m, sharp tip.
 RAD_BASE_Z, RAD_TIP_Z, RAD_R = 8.45, 10.95, 0.640
 RAD_L = RAD_TIP_Z - RAD_BASE_Z
 # Straight axis: the radome is a circular cone of revolution, symmetric top/bottom and left/right.
-RAD_BASE_Y, RAD_TIP_Y = -0.02, -0.02
+RAD_BASE_Y, RAD_TIP_Y = -0.02, -0.11
 RAD_RHO = (RAD_R * RAD_R + RAD_L * RAD_L) / (2 * RAD_R)
 NOSE_TIP = (0.0, RAD_TIP_Y, RAD_TIP_Z)
 
@@ -520,15 +520,15 @@ def build_fuselage():
 # ---------------------------------------------------------------------------
 CANOPY = [
     # z, half_width, y_top, y_bottom  (diamond/lozenge bubble canopy)
-    (7.45, 0.100, 0.670, 0.580),
-    (7.15, 0.265, 0.880, 0.580),
-    (6.75, 0.380, 1.050, 0.580),
-    (6.35, 0.440, 1.160, 0.580),
-    (5.90, 0.460, 1.200, 0.580),
-    (5.40, 0.460, 1.170, 0.600),
-    (4.90, 0.435, 1.060, 0.620),
-    (4.50, 0.355, 0.890, 0.650),
-    (4.20, 0.220, 0.740, 0.680),
+    (7.45, 0.100, 0.700, 0.610),
+    (7.15, 0.265, 0.910, 0.610),
+    (6.75, 0.380, 1.080, 0.610),
+    (6.35, 0.440, 1.190, 0.610),
+    (5.90, 0.460, 1.230, 0.610),
+    (5.40, 0.460, 1.200, 0.630),
+    (4.90, 0.435, 1.090, 0.650),
+    (4.50, 0.355, 0.920, 0.680),
+    (4.20, 0.220, 0.770, 0.700),
 ]
 CAN_SEG = 160
 
