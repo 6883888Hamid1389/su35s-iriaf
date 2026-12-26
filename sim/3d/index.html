@@ -53,11 +53,27 @@
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     font-size: 14px; color: #cfe2f3; background: rgba(10,18,28,.55); pointer-events: none;
   }
+  #reticle {
+    position: fixed; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px;
+    border-radius: 50%; border: 2px solid rgba(125,232,255,.95); pointer-events: none;
+    box-shadow: 0 0 12px rgba(80,200,255,.45), inset 0 0 10px rgba(80,200,255,.22);
+    will-change: transform;
+  }
+  #reticle::before {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+    margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(125,232,255,.95);
+  }
+  #reticle.locked {
+    border-color: rgba(120,255,160,.95);
+    box-shadow: 0 0 12px rgba(80,255,140,.5), inset 0 0 10px rgba(80,255,140,.25);
+  }
+  #reticle.locked::before { background: rgba(120,255,160,.95); }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
 <div id="loading">در حال بارگذاری سوخو ۳۵…</div>
+<div id="reticle"></div>
 
 <div id="hud">
   <div><b>Su-35 — سه‌بعدی</b></div>
@@ -71,8 +87,8 @@
 </div>
 
 <div id="hint">
-  کشیدن انگشت = چرخش، رها = صفر.<br>
-  ↓ دماغه بالا، ↑ دماغه پایین، ←/→ غلت.<br>
+  دایره = مسیر هدف. انگشت را بکش تا دایره جابه‌جا شود؛ هواپیما خودش به سمت دایره می‌چرخد.<br>
+  دکمه‌های پایین = کنترل دستی.<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
@@ -99,7 +115,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js';
-import { FlightModel, clamp, qrot } from '../physics.js';
+import { FlightModel, clamp, qrot, qrotInv } from '../physics.js';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -222,28 +238,41 @@ const model = new FlightModel();
 const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
-// --- Inputs (same as 2D page) ---
+// --- Aim reticle + inputs ---
+// The circle is the target direction. Dragging moves it; the autopilot steers the jet toward it.
+const aim = new THREE.Vector3(0, 0, 1); // world direction in Three coords (nose forward = +Z)
+const dragCamQ = new THREE.Quaternion();
+const _dragInv = new THREE.Quaternion();
+const aimBaseLocal = new THREE.Vector3(0, 0, -1);
+const _aimTmp = new THREE.Vector3();
+const X_AXIS = new THREE.Vector3(1, 0, 0), Y_AXIS = new THREE.Vector3(0, 1, 0);
 const input = {
-  dragPitch: 0, dragRoll: 0, dragging: false, sx: 0, sy: 0,
-  kb: { pitch: 0, roll: 0, yaw: 0 },
+  dragging: false, sx: 0, sy: 0,
   dp: { up: false, down: false, left: false, right: false },
   throttle: 0.7,
   tvc: false,
 };
-const MAXDRAG = 130;
-function curve(x) { const s = Math.sign(x); const a = Math.min(Math.abs(x), 1); return s * Math.pow(a, 1.4); }
+const MAXDRAG = 150;
+const AIM_YAW = 0.55, AIM_PITCH = 0.45; // rad at full drag
 
 cv.addEventListener('pointerdown', (e) => {
   input.dragging = true; input.sx = e.clientX; input.sy = e.clientY;
+  dragCamQ.copy(camera.quaternion);
+  aimBaseLocal.copy(aim).applyQuaternion(_dragInv.copy(dragCamQ).invert());
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', (e) => {
   if (!input.dragging) return;
-  const dx = e.clientX - input.sx, dy = e.clientY - input.sy;
-  input.dragRoll = clamp(dx / MAXDRAG, -1, 1);
-  input.dragPitch = clamp(-dy / MAXDRAG, -1, 1);
+  const dx = (e.clientX - input.sx) / MAXDRAG;
+  const dy = (e.clientY - input.sy) / MAXDRAG;
+  const yawOff = clamp(dx, -1, 1) * AIM_YAW;      // drag right = steer right
+  const pitchOff = clamp(-dy, -1, 1) * AIM_PITCH; // drag up = nose up
+  _aimTmp.copy(aimBaseLocal)
+    .applyAxisAngle(Y_AXIS, -yawOff)
+    .applyAxisAngle(X_AXIS, pitchOff);
+  aim.copy(_aimTmp.applyQuaternion(dragCamQ)).normalize();
 });
-function endDrag() { input.dragging = false; input.dragPitch = 0; input.dragRoll = 0; }
+function endDrag() { input.dragging = false; }
 cv.addEventListener('pointerup', endDrag);
 cv.addEventListener('pointercancel', endDrag);
 cv.addEventListener('pointerleave', () => { if (input.dragging) endDrag(); });
@@ -272,7 +301,8 @@ function refreshTvcBtn() {
 tvcBtn.onclick = () => { input.tvc = !input.tvc; refreshTvcBtn(); };
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
-  model.reset(); input.dragPitch = input.dragRoll = 0; camInit = false;
+  model.reset(); input.dragging = false; camInit = false;
+  aim.set(0, 0, 1);
   input.throttle = 0.7; thrSlider.value = 70; thrLabel.textContent = '70';
 };
 
@@ -289,10 +319,58 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => { keys[e.key] = false; });
 
+// --- Autopilot: steer the jet toward the aim direction ---
+const AP = {
+  MAXBANK: 66 * Math.PI / 180,
+  KB: 9.0, KR: 3.0, KRV: 1.2,
+  KH: 4.5, KV: 2.0, HMAX: 0.6, VMAX: 0.5,
+  KQ: 1.2, KRUD: 1.2,
+  PULL_NORMAL: 0.80, AOA_SOFT: 0.36, AOA_SPAN: 0.30,
+  HARD_ERR: 1.5,
+};
+function wrapPi(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+function autopilot(a) {
+  const q = model.q;
+  const f = qrot(q, [1, 0, 0]);
+  const rightB = qrot(q, [0, 1, 0]);
+  const upB = qrot(q, [0, 0, -1]);
+  const phi = Math.atan2(rightB[2], -upB[2]);
+  const v = model.vel; const vl = Math.hypot(v[0], v[1], v[2]) || 1;
+  const thetaV = Math.asin(clamp(-v[2] / vl, -1, 1));
+  const chiN = Math.atan2(f[1], f[0]);
+  const chiV = Math.atan2(v[1], v[0]);
+  const thetaD = Math.asin(clamp(-a[2], -1, 1));
+  const chiD = Math.atan2(a[1], a[0]);
+  const dChi = 0.5 * (wrapPi(chiD - chiN) + wrapPi(chiD - chiV));
+  const dTheta = thetaD - thetaV;
+  const chiDot = clamp(AP.KH * dChi, -AP.HMAX, AP.HMAX);
+  const thetaDot = clamp(AP.KV * dTheta, -AP.VMAX, AP.VMAX);
+  const bankDes = clamp(AP.KB * dChi, -AP.MAXBANK, AP.MAXBANK);
+  const roll = clamp(AP.KR * wrapPi(bankDes - phi) - AP.KRV * model.omega[0], -1, 1);
+  // Body pitch/yaw rates that give the wanted turn at this bank
+  const sb = Math.sin(bankDes), cb = Math.cos(bankDes);
+  const qDes = chiDot * sb + thetaDot * cb;
+  const rDes = chiDot * cb - thetaDot * sb;
+  // Angle between nose and aim; big error = allow hard pull
+  const ax = f[1] * a[2] - f[2] * a[1];
+  const ay = f[2] * a[0] - f[0] * a[2];
+  const az = f[0] * a[1] - f[1] * a[0];
+  const E = Math.atan2(Math.hypot(ax, ay, az), f[0] * a[0] + f[1] * a[1] + f[2] * a[2]);
+  const hard = E > AP.HARD_ERR;
+  let cap = hard ? 1 : AP.PULL_NORMAL;
+  if (!hard) {
+    // Gently limit AoA so normal steering stays smooth and out of stall buffet
+    const al = Math.abs(model.tbl.alpha || 0);
+    if (al > AP.AOA_SOFT) cap *= clamp(1 - (al - AP.AOA_SOFT) / AP.AOA_SPAN, 0.12, 1);
+  }
+  const pitch = clamp(AP.KQ * (qDes - model.omega[1]), -cap, cap);
+  const yaw = clamp(AP.KRUD * (rDes - model.omega[2]), -1, 1);
+  return { pitch, roll, yaw };
+}
+
 function readInputs() {
-  let pitch = curve(input.dragPitch);
-  let roll = curve(input.dragRoll);
-  let yaw = 0;
+  // Manual override: on-screen pad and keyboard keys
+  let pitch = 0, roll = 0, yaw = 0;
   if (input.dp.down) pitch += 1;
   if (input.dp.up) pitch -= 1;
   if (input.dp.right) roll += 1;
@@ -303,7 +381,11 @@ function readInputs() {
   if (keys['ArrowLeft']) roll -= 1;
   if (keys['q'] || keys['Q']) yaw -= 1;
   if (keys['e'] || keys['E']) yaw += 1;
-  return { pitch: clamp(pitch, -1, 1), roll: clamp(roll, -1, 1), yaw: clamp(yaw, -1, 1), throttle: input.throttle, tvc: input.tvc };
+  const manual = pitch !== 0 || roll !== 0 || yaw !== 0;
+  if (manual) return { pitch: clamp(pitch, -1, 1), roll: clamp(roll, -1, 1), yaw: clamp(yaw, -1, 1), throttle: input.throttle, tvc: input.tvc };
+  // Aim in physics coords: Three (x,y,z) -> physics (z,-x,-y)
+  const ap = autopilot([aim.z, -aim.x, -aim.y]);
+  return { pitch: ap.pitch, roll: ap.roll, yaw: ap.yaw, throttle: input.throttle, tvc: input.tvc };
 }
 
 // --- HUD ---
@@ -355,7 +437,8 @@ function updatePlaneTransform() {
 }
 
 // Chase camera: behind the aircraft, fast smooth follow.
-const CAM_BACK = 32, CAM_UP = 5.0, CAM_AHEAD = 10, CAM_K = 6.5;
+// Camera looks along the aircraft nose direction, so the screen center = nose direction.
+const CAM_BACK = 32, CAM_UP = 5.0, CAM_K = 6.5;
 function updateCamera(dt) {
   // Desired chase orientation follows the aircraft (nose + up) with a soft lag.
   qTarget.copy(qPlane);
@@ -366,7 +449,8 @@ function updateCamera(dt) {
   }
   // Position: behind and above in camera frame, rigid to the lagged orientation (no bounce).
   camPos.set(0, CAM_UP, -CAM_BACK).applyQuaternion(qCam).add(vPos);
-  lookAt.set(0, 1.2, CAM_AHEAD).applyQuaternion(qCam).add(vPos);
+  lookAt.set(0, 0, 1).applyQuaternion(qCam);
+  lookAt.multiplyScalar(100).add(camPos);
   camera.position.copy(camPos);
   camera.up.set(0, 1, 0).applyQuaternion(qCam);
   camera.lookAt(lookAt);
@@ -381,7 +465,30 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-let buffetSeed = 0;
+// --- Reticle: project the aim direction onto the screen ---
+const reticle = document.getElementById('reticle');
+const _aimCam = new THREE.Vector3();
+const _retInv = new THREE.Quaternion();
+function updateReticle() {
+  _retInv.copy(camera.quaternion).invert();
+  _aimCam.copy(aim).applyQuaternion(_retInv);
+  const w = window.innerWidth, h = window.innerHeight;
+  const tanH = Math.tan(camera.fov * Math.PI / 360);
+  let nx, ny;
+  if (_aimCam.z < -0.05) {
+    nx = (_aimCam.x / -_aimCam.z) / (tanH * camera.aspect);
+    ny = (_aimCam.y / -_aimCam.z) / tanH;
+  } else {
+    nx = (_aimCam.x >= 0 ? 1 : -1) * 4; // behind: keep it on the screen edge
+    ny = (_aimCam.y >= 0 ? 1 : -1) * 4;
+  }
+  const m = 46;
+  let x = (nx * 0.5 + 0.5) * w, y = (0.5 - ny * 0.5) * h;
+  x = clamp(x, m, w - m); y = clamp(y, m, h - m);
+  reticle.style.transform = 'translate(' + (x - w / 2).toFixed(1) + 'px,' + (y - h / 2).toFixed(1) + 'px)';
+  reticle.classList.toggle('locked', _aimCam.z < -0.994);
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   let dt = (now - lastT) / 1000;
@@ -399,20 +506,14 @@ function frame(now) {
   const T = model.telemetry();
   updatePlaneTransform();
   updateCamera(dt);
-  // Buffet shake (visual only)
-  if (T.buffet > 0.05) {
-    buffetSeed += dt * 40;
-    const a = T.buffet * 0.12;
-    camera.rotateZ(Math.sin(buffetSeed * 1.7) * a);
-    camera.rotateX(Math.sin(buffetSeed * 2.3) * a * 0.6);
-  }
+  updateReticle();
   renderer.render(scene, camera);
   updateHud(T);
 }
 requestAnimationFrame(frame);
 
 // For quick checks from the browser console
-window.__sim3d = { model, camera, planeGroup, scene, get qCam() { return qCam; } };
+window.__sim3d = { model, camera, planeGroup, scene, aim, autopilot, get qCam() { return qCam; } };
 </script>
 </body>
 </html>

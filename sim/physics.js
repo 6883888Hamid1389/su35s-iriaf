@@ -65,9 +65,9 @@ export const CONST = {
   Izz: 320000,  // yaw (about down axis)
   Tmax: 290000,
   Tidle: 20000,
-  Cm_de: 1.40,  // elevator pitch effectiveness
+  Cm_de: 1.20,  // elevator pitch effectiveness
   Cl_da: 0.050, // aileron roll effectiveness
-  Cn_dr: 0.055, // rudder yaw effectiveness
+  Cn_dr: 0.090, // rudder yaw effectiveness
   Cm_q: -11,
   Cl_p: -0.55,
   Cn_r: -0.18,
