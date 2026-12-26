@@ -23,14 +23,26 @@ MATS = {
     "camo":       ((0.60, 0.71, 0.79), 0.10, 0.60),   # textured (su35_camo.png)
     "belly":      ((0.76, 0.84, 0.90), 0.08, 0.62),
     "radome":     ((0.56, 0.60, 0.64), 0.15, 0.50),
-    "canopy":     ((0.06, 0.12, 0.20), 0.60, 0.10),
+    "canopy":     ((0.38, 0.54, 0.74), 0.00, 0.06),   # glass (alpha blend in GLB)
     "metal_dark": ((0.22, 0.23, 0.25), 0.35, 0.50),
     "metal":      ((0.46, 0.48, 0.51), 0.35, 0.42),
     "black":      ((0.04, 0.04, 0.05), 0.20, 0.70),
     "red":        ((0.72, 0.12, 0.11), 0.05, 0.60),
     "green":      ((0.10, 0.50, 0.26), 0.05, 0.60),
     "white":      ((0.88, 0.89, 0.90), 0.05, 0.60),
+    "nav_red":    ((0.55, 0.05, 0.04), 0.00, 0.25),
+    "nav_green":  ((0.05, 0.45, 0.13), 0.00, 0.25),
+    "nav_white":  ((0.80, 0.80, 0.78), 0.00, 0.25),
 }
+EMISSIVE = {
+    "nav_red":   [1.00, 0.07, 0.04],
+    "nav_green": [0.06, 1.00, 0.22],
+    "nav_white": [1.00, 0.95, 0.82],
+}
+# Materials that get box-projected UVs (same 8 m tiling as the camo texture)
+TEX_MATS = {"camo", "belly", "radome", "metal_dark"}
+# Painted surfaces: full PBR detail (normal + occlusion/roughness/metal map)
+DETAIL_MATS = {"camo", "belly", "radome"}
 
 
 def srgb_to_linear(c):
@@ -276,6 +288,131 @@ def build_camo_png():
 CAMO_PNG = build_camo_png()
 with open(os.path.join(OUT, "su35_camo.png"), "wb") as _f:
     _f.write(CAMO_PNG)
+
+
+# ---------------------------------------------------------------------------
+# Panel detail maps (normal + ORM), tileable, same 8 m box projection.
+# Recessed panel seams, rivet rows, hatches and grime are generated here so the
+# paint stops looking flat. No external image is used.
+# ---------------------------------------------------------------------------
+DET_SIZE = 1024
+
+
+def _rng(seed, i):
+    return _hash2(i, 13, seed)
+
+
+def _build_detail_pngs():
+    n = DET_SIZE
+    H = [0.0] * (n * n)
+    seam = [0.0] * (n * n)
+
+    def mark(x, y, d, s):
+        i = (y % n) * n + (x % n)
+        H[i] += d
+        if s > seam[i]:
+            seam[i] = s
+
+    def vline(x, y0, y1, w=1, d=0.9, rivets=False):
+        for yy in range(y0, y1):
+            for dx in range(-w, w + 1):
+                mark(x + dx, yy, -d * (0.62 if dx == 0 else 0.26), 0.92 if dx == 0 else 0.45)
+            if rivets and (yy % 12) < 1:
+                mark(x - 4, yy, 0.09, 0.0)
+                mark(x + 4, yy, 0.09, 0.0)
+
+    def hline(y, x0, x1, w=1, d=0.9, rivets=False):
+        for xx in range(x0, x1):
+            for dy in range(-w, w + 1):
+                mark(xx, y + dy, -d * (0.62 if dy == 0 else 0.26), 0.92 if dy == 0 else 0.45)
+            if rivets and (xx % 12) < 1:
+                mark(xx, y - 4, 0.09, 0.0)
+                mark(xx, y + 4, 0.09, 0.0)
+
+    # Long segmented panel seams
+    for k in range(1, 9):
+        x = int(n * (k / 9.0) + (_rng(1, k) - 0.5) * 60)
+        y = int(_rng(2, k) * 80)
+        j = 0
+        while y < n + 40:
+            ln = int(120 + 190 * _rng(3, k * 31 + j))
+            vline(x, y, y + ln, rivets=True)
+            y += ln + int(3 + 10 * _rng(4, k * 31 + j))
+            j += 1
+    for k in range(1, 10):
+        y = int(n * (k / 10.0) + (_rng(5, k) - 0.5) * 50)
+        x = int(_rng(6, k) * 90)
+        j = 0
+        while x < n + 40:
+            ln = int(140 + 210 * _rng(7, k * 29 + j))
+            hline(y, x, x + ln, rivets=True)
+            x += ln + int(3 + 10 * _rng(8, k * 29 + j))
+            j += 1
+    # Access hatches (thin outlines)
+    for (x0, y0, x1, y1) in ((136, 92, 338, 236), (512, 118, 660, 262), (712, 428, 842, 574),
+                             (214, 596, 398, 718), (548, 744, 706, 884), (74, 812, 196, 946)):
+        vline(x0, y0, y1, d=0.75)
+        vline(x1, y0, y1, d=0.75)
+        hline(y0, x0, x1, d=0.75)
+        hline(y1, x0, x1, d=0.75)
+
+    normal_rows = []
+    orm_rows = []
+    S = 0.42
+    for y in range(n):
+        yp = ((y - 1) % n) * n
+        yn = ((y + 1) % n) * n
+        row = y * n
+        nrow = bytearray(n * 3)
+        orow = bytearray(n * 3)
+        gy = y / n
+        for x in range(n):
+            i = row + x
+            hl = H[row + (x - 1) % n]
+            hr = H[row + (x + 1) % n]
+            hu = H[yp + x]
+            hd = H[yn + x]
+            nx = (hl - hr) * S
+            ny = (hd - hu) * S
+            inv = 1.0 / math.sqrt(nx * nx + ny * ny + 1.0)
+            o = x * 3
+            nrow[o] = int((0.5 + 0.5 * nx * inv) * 255 + 0.5)
+            nrow[o + 1] = int((0.5 + 0.5 * ny * inv) * 255 + 0.5)
+            nrow[o + 2] = int((0.5 + 0.5 * inv) * 255 + 0.5)
+            g = (_vnoise(x / n * 8.0, gy * 8.0, 8, 21) * 0.62
+                 + _vnoise(x / n * 24.0, gy * 24.0, 24, 22) * 0.38)
+            f = (i * 2654435761 & 0xffff) / 65535.0
+            s = seam[i]
+            ao = 1.0 - 0.34 * s - 0.10 * max(0.0, g - 0.45)
+            rough = 0.50 + 0.14 * (g - 0.5) + 0.05 * (f - 0.5) + 0.30 * s
+            rough = clamp(rough, 0.22, 0.95)
+            metal = clamp(0.94 + 0.06 * (f - 0.5), 0.0, 1.0)
+            orow[o] = int(clamp(ao) * 255 + 0.5)
+            orow[o + 1] = int(rough * 255 + 0.5)
+            orow[o + 2] = int(metal * 255 + 0.5)
+        normal_rows.append(bytes(nrow))
+        orm_rows.append(bytes(orow))
+
+    def png(rows):
+        raw = b"".join(b"\x00" + r for r in rows)
+
+        def chunk(tag, data):
+            return (struct.pack(">I", len(data)) + tag + data
+                    + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9))
+                + chunk(b"IEND", b""))
+
+    return png(normal_rows), png(orm_rows)
+
+
+NORMAL_PNG, DETAIL_PNG = _build_detail_pngs()
+with open(os.path.join(OUT, "su35_normal.png"), "wb") as _f:
+    _f.write(NORMAL_PNG)
+with open(os.path.join(OUT, "su35_detail.png"), "wb") as _f:
+    _f.write(DETAIL_PNG)
 
 
 # ---------------------------------------------------------------------------
@@ -543,12 +680,12 @@ def canopy_sec(z):
     return CANOPY[-1][1], CANOPY[-1][2], CANOPY[-1][3]
 
 
-def build_canopy_frame(z0, z1, mat="camo"):
-    """Painted frame hoop around the bubble between z0 and z1 (slightly proud of the glass)."""
+def build_canopy_frame(z0, z1, mat="metal_dark"):
+    """Frame hoop around the bubble between z0 and z1 (slightly proud of the glass)."""
     rings = []
     for z in (z0, z1):
         w, yt, yb = canopy_sec(z)
-        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=2.0))
+        rings.append(super_ring(z, w + 0.010, yt + 0.010, yb - 0.004, CAN_SEG, p=2.0))
     ra, rb = rings
     yc = 0.5 * (canopy_sec(z0)[1] + canopy_sec(z0)[2])
     for i in range(CAN_SEG):
@@ -576,7 +713,7 @@ def build_canopy():
         tri("canopy", "canopy", rings[-1][i], rings[-1][j], (0, 0.68, 3.90), (0, 0, -1))
     # canopy frame hoop (windshield arch) - thin strip, lighter colour
     # OLS-35 IRST ball (offset to starboard, ahead of windshield)
-    sphere("ols", "black", (0.20, 0.68, 7.78), 0.085, seg=12, rows=6)
+    sphere("ols", "metal_dark", (0.20, 0.68, 7.78), 0.085, seg=12, rows=6)
 
 
 def sphere(part, mat, c, r, seg=8, rows=4):
@@ -1105,15 +1242,17 @@ def build_landing_gear():
 # Canopy frame rails (side rails + center hoop)
 # ---------------------------------------------------------------------------
 def build_canopy_rails():
-    for z in (7.0, 6.6, 6.2, 5.8, 5.4, 5.0, 4.6, 4.3):
-        w, yt, yb = canopy_sec(z)
+    # Sill rails: a dark strip along both bottom edges of the bubble where it meets the fuselage.
+    zs = (7.2, 6.75, 6.35, 5.9, 5.4, 4.9, 4.5, 4.2)
+    for k in range(len(zs) - 1):
+        z1, z0 = zs[k], zs[k + 1]
+        w0, _, yb0 = canopy_sec(z0)
+        w1, _, yb1 = canopy_sec(z1)
         for s in (-1, 1):
-            x = s * (w + 0.015)
-            a = (x, yt + 0.012, z + 0.06)
-            b = (x, yt + 0.012, z - 0.06)
-            c = (x, yt - 0.02, z - 0.06)
-            d = (x, yt - 0.02, z + 0.06)
-            quad("canopy_frame", "camo", a, b, c, d, (s, 0, 0))
+            quad("canopy_rails", "metal_dark",
+                 (s * (w1 + 0.016), yb1 - 0.02, z1), (s * (w1 + 0.016), yb1 + 0.045, z1),
+                 (s * (w0 + 0.016), yb0 + 0.045, z0), (s * (w0 + 0.016), yb0 - 0.02, z0),
+                 (s, 0, 0))
 
 
 # ---------------------------------------------------------------------------
@@ -1399,9 +1538,19 @@ build_under_antennas()
 build_tail_boxes()
 build_landing_gear()
 build_gear_bays()
-build_panel_lines()
-mirror_x("panel_wing_r")
-mirror_x("panel_vt_r")
+# Washed-out panel_strip lattice removed: panel seams come from the normal map now.
+
+
+def build_nav_lights():
+    """Wingtip navigation lights, tail light and dorsal beacon (emissive)."""
+    for side, mat in ((-1, "nav_red"), (1, "nav_green")):
+        sphere("nav_lights", mat, (side * 7.37, -0.17, -5.20), 0.055, 6, 3)
+    sphere("nav_lights", "nav_white", (0.0, -0.42, -10.60), 0.065, 6, 3)
+    ytop = fus_section(2.35)[1]
+    sphere("nav_lights", "nav_red", (0.0, ytop + 0.06, 2.35), 0.05, 6, 3)
+
+
+build_nav_lights()
 
 # ---------------------------------------------------------------------------
 # Stats
@@ -1450,7 +1599,7 @@ def write_glb(path):
             for p in (a, b, c):
                 pos.extend(p)
                 nrm.extend(n)
-                if mat == "camo":
+                if mat in TEX_MATS:
                     uvs.extend(face_uv(p, n))
         if not pos:
             continue
@@ -1474,7 +1623,7 @@ def write_glb(path):
             attrs["TEXCOORD_0"] = len(accessors) - 1
         primitives.append({"attributes": attrs, "material": len(primitives), "mode": 4})
 
-    img_view = add_view(CAMO_PNG, None)
+    img_views = [add_view(CAMO_PNG, None), add_view(NORMAL_PNG, None), add_view(DETAIL_PNG, None)]
 
     materials = []
     for mat in sorted(per_mat.keys()):
@@ -1485,18 +1634,27 @@ def write_glb(path):
             "metallicFactor": metal,
             "roughnessFactor": rough,
         }
+        m_out = {"name": mat, "pbrMetallicRoughness": pbr, "doubleSided": mat == "canopy"}
         if mat == "camo":
-            pbr = {
-                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                "baseColorTexture": {"index": 0},
-                "metallicFactor": metal,
-                "roughnessFactor": rough,
-            }
-        materials.append({
-            "name": mat,
-            "pbrMetallicRoughness": pbr,
-            "doubleSided": False,
-        })
+            pbr["baseColorFactor"] = [1.0, 1.0, 1.0, 1.0]
+            pbr["baseColorTexture"] = {"index": 0}
+        if mat in DETAIL_MATS:
+            pbr["roughnessFactor"] = 1.0
+            pbr["metallicRoughnessTexture"] = {"index": 2}
+            m_out["normalTexture"] = {"index": 1, "scale": 0.65}
+            m_out["occlusionTexture"] = {"index": 2, "strength": 0.7}
+        elif mat == "metal_dark":
+            pbr["metallicRoughnessTexture"] = {"index": 2}
+        if mat == "canopy":
+            # Real glass: tinted, almost clear, low roughness -> env reflections
+            pbr["baseColorFactor"] = [srgb_to_linear(c) for c in rgb] + [0.48]
+            pbr["metallicFactor"] = 0.0
+            pbr["roughnessFactor"] = 0.06
+            m_out["alphaMode"] = "BLEND"
+        if mat in EMISSIVE:
+            m_out["emissiveFactor"] = EMISSIVE[mat]
+            pbr["roughnessFactor"] = 0.25
+        materials.append(m_out)
 
     gltf = {
         "asset": {"version": "2.0", "generator": "freebuff-su35-builder"},
@@ -1505,9 +1663,11 @@ def write_glb(path):
         "nodes": [{"mesh": 0, "name": "Su35_IRIAF"}],
         "meshes": [{"name": "Su35_IRIAF", "primitives": primitives}],
         "materials": materials,
-        "textures": [{"source": 0, "sampler": 0}],
+        "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}, {"source": 2, "sampler": 0}],
         "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
-        "images": [{"bufferView": img_view, "mimeType": "image/png", "name": "su35_camo"}],
+        "images": [{"bufferView": img_views[0], "mimeType": "image/png", "name": "su35_camo"},
+                   {"bufferView": img_views[1], "mimeType": "image/png", "name": "su35_normal"},
+                   {"bufferView": img_views[2], "mimeType": "image/png", "name": "su35_detail"}],
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": offset}],
@@ -1546,7 +1706,7 @@ def write_obj(obj_path, mtl_path):
             f.write("Ns %.1f\n" % max(1.0, (1.0 - rough) * 200.0))
             if mat == "camo":
                 f.write("map_Kd su35_camo.png\n")
-            f.write("d 1.0\nillum 2\n\n")
+            f.write("d %.2f\nillum 2\n\n" % (0.35 if mat == "canopy" else 1.0))
     with open(obj_path, "w") as f:
         f.write("# Su-35S IRIAF low-poly model\nmtllib %s\no Su35_IRIAF\n" % os.path.basename(mtl_path))
         vi = 1

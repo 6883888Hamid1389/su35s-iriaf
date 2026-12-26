@@ -1,25 +1,29 @@
 {
-  "triangles": 25560,
-  "vertices_flat": 76680,
+  "triangles": 24384,
+  "vertices_flat": 73152,
   "per_material": {
     "radome": 4600,
-    "metal_dark": 3312,
-    "camo": 7845,
+    "metal_dark": 2832,
+    "camo": 7173,
     "belly": 3531,
     "canopy": 2880,
-    "black": 1068,
+    "black": 948,
     "green": 4,
     "white": 84,
     "red": 4,
-    "metal": 2232
+    "metal": 2232,
+    "nav_red": 48,
+    "nav_green": 24,
+    "nav_white": 24
   },
   "per_part": {
     "radome_nose": 4600,
     "pitot": 84,
     "fuselage": 9800,
-    "canopy_frame": 672,
+    "canopy_frame": 640,
     "canopy": 2880,
     "ols": 120,
+    "canopy_rails": 28,
     "cockpit": 36,
     "wing_r": 60,
     "wing_r_l": 60,
@@ -56,10 +60,6 @@
     "gear_main_r": 110,
     "gear_bay_r": 36,
     "gear_bay_l": 20,
-    "panel_fus": 780,
-    "panel_wing_r": 192,
-    "panel_vt_r": 52,
-    "panel_wing_r_l": 192,
-    "panel_vt_r_l": 52
+    "nav_lights": 96
   }
 }

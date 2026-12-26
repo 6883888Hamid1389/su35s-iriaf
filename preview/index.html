@@ -32,12 +32,12 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="duckBanner" style="display:none; position:fixed; top:14px; left:14px; padding:10px 14px; background:rgba(10,18,28,.85); border:1px solid rgba(130,180,220,.35); border-radius:10px; font-size:14px; line-height:1.8;">🦆 اردک جوجه — بروزرسانی شد<br><span style="opacity:.75">نسخه: <span id="duckVer">d056b06</span> • 25,560 △</span></div>
+<div id="duckBanner" style="display:none; position:fixed; top:14px; left:14px; padding:10px 14px; background:rgba(10,18,28,.85); border:1px solid rgba(130,180,220,.35); border-radius:10px; font-size:14px; line-height:1.8;">🦆 اردک جوجه — بروزرسانی شد<br><span style="opacity:.75">نسخه: <span id="duckVer">d056b06</span> • 24,388 △</span></div>
 <div id="hud">
   <b>Su-35 - استتار نیروی هوایی ایران</b><br>
   مثلث‌ها (Triangles): <span id="tris">...</span><br>
   مواد (Materials): <span id="mats">...</span><br>
-  نسخه (Build): <span id="ver">d056b06 · 25,560 △</span><br>
+  نسخه (Build): <span id="ver">d056b06 · 24,388 △</span><br>
   <span style="opacity:.75">بکش تا بچرخه • اسکرول = زوم</span>
 </div>
 <div class="btns">
@@ -80,6 +80,23 @@ app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x16222e);
+// Sky/ground studio env map (generated in a canvas) for reflections on glass and metal
+{
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0,0,0,128);
+  grd.addColorStop(0,'#5d8fc9'); grd.addColorStop(0.4,'#c4dcef'); grd.addColorStop(0.5,'#dfe7ec');
+  grd.addColorStop(0.55,'#6a7480'); grd.addColorStop(1,'#262c33');
+  g.fillStyle = grd; g.fillRect(0,0,256,128);
+  const sg = g.createRadialGradient(170,32,2,170,32,50);
+  sg.addColorStop(0,'rgba(255,255,255,1)'); sg.addColorStop(0.4,'rgba(255,246,220,.5)'); sg.addColorStop(1,'rgba(255,246,220,0)');
+  g.fillStyle = sg; g.fillRect(0,0,256,128);
+  const et = new THREE.CanvasTexture(c);
+  et.mapping = THREE.EquirectangularReflectionMapping; et.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromEquirectangular(et).texture;
+  pmrem.dispose(); et.dispose();
+}
 scene.fog = new THREE.Fog(0x16222e, 55, 130);
 
 const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 400);
@@ -167,6 +184,16 @@ function onLoaded(root) {
       for (const m of list) {
         mats.add(m.name || 'mat');
         m.side = THREE.DoubleSide;
+        const nm = (m.name || '').toLowerCase();
+        if (nm === 'canopy') {
+          m.transparent = true; m.depthWrite = false; m.opacity = 0.48;
+          m.metalness = 0; m.roughness = 0.05; m.envMapIntensity = 2.6;
+          m.color.setRGB(0.42, 0.58, 0.78); m.needsUpdate = true; o.renderOrder = 2;
+        } else if (nm.indexOf('nav_') === 0) {
+          m.emissiveIntensity = 2.4;
+        } else {
+          m.envMapIntensity = 0.55;
+        }
       }
     }
   });

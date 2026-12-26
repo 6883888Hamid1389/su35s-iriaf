@@ -133,8 +133,27 @@ scene.fog = new THREE.Fog(SKY_HOR, 300, 16000);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 40000);
 
-// Lights (cheap)
-scene.add(new THREE.HemisphereLight(0xd4e6f7, 0x4a4636, 1.15));
+// Image-based light: small sky/ground canvas -> PMREM env map. Gives the glass canopy,
+// metal and paint real reflections without loading any image file.
+{
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, 0, 128);
+  grd.addColorStop(0.0, '#4f86c8'); grd.addColorStop(0.38, '#b9d6ee'); grd.addColorStop(0.48, '#e6eef6');
+  grd.addColorStop(0.52, '#8f9a8c'); grd.addColorStop(0.62, '#4d5546'); grd.addColorStop(1.0, '#2c3228');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 128);
+  const sg = g.createRadialGradient(86, 30, 2, 86, 30, 46);
+  sg.addColorStop(0, 'rgba(255,255,255,1)'); sg.addColorStop(0.35, 'rgba(255,246,220,.55)'); sg.addColorStop(1, 'rgba(255,246,220,0)');
+  g.fillStyle = sg; g.fillRect(0, 0, 256, 128);
+  const et = new THREE.CanvasTexture(c);
+  et.mapping = THREE.EquirectangularReflectionMapping; et.colorSpace = THREE.SRGBColorSpace;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromEquirectangular(et).texture;
+  pmrem.dispose(); et.dispose();
+}
+
+// Lights (cheap); the env map above carries most of the ambient light now
+scene.add(new THREE.HemisphereLight(0xd4e6f7, 0x4a4636, 0.55));
 const sun = new THREE.DirectionalLight(0xffffff, 1.9);
 sun.position.set(0.4, 1, 0.3);
 scene.add(sun);
@@ -224,7 +243,22 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
       if (o.isMesh) {
         o.frustumCulled = true;
         const list = Array.isArray(o.material) ? o.material : [o.material];
-        for (const mat of list) { mat.side = THREE.DoubleSide; if (mat.map) mat.map.anisotropy = 4; }
+        for (const mat of list) {
+          mat.side = THREE.DoubleSide;
+          if (mat.map) mat.map.anisotropy = 4;
+          if (mat.normalMap) mat.normalMap.anisotropy = 4;
+          const nm = (mat.name || '').toLowerCase();
+          if (nm === 'canopy') {            // glass: see-through, sharp sky reflections
+            mat.transparent = true; mat.depthWrite = false; mat.opacity = 0.48;
+            mat.metalness = 0; mat.roughness = 0.05; mat.envMapIntensity = 2.6;
+            mat.color.setRGB(0.42, 0.58, 0.78);
+            mat.needsUpdate = true; o.renderOrder = 2;
+          } else if (nm.indexOf('nav_') === 0) {   // emissive navigation lights
+            mat.emissiveIntensity = 2.6;
+          } else {
+            mat.envMapIntensity = 0.55;
+          }
+        }
       }
     });
     planeGroup.add(m);
