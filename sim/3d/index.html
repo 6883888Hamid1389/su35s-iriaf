@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Su-35 — شبیه‌ساز سه‌بعدی</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e141b; touch-action: none; }
+  body { font-family: Tahoma, sans-serif; color: #e8eef5; user-select: none; -webkit-user-select: none; }
+  #cv { position: fixed; inset: 0; display: block; touch-action: none; width: 100%; height: 100%; }
+  #hud {
+    position: fixed; top: 10px; right: 10px; padding: 10px 12px;
+    background: rgba(10,18,28,.72); border: 1px solid rgba(130,180,220,.25);
+    border-radius: 10px; font-size: 12px; line-height: 1.75; min-width: 150px;
+    backdrop-filter: blur(6px); pointer-events: none;
+  }
+  #hud b { color: #9fd0f0; }
+  #hud .warn { color: #ff8a6a; font-weight: bold; }
+  #hud .ok { color: #7be08a; }
+  #hint {
+    position: fixed; top: 10px; left: 8px; padding: 8px 9px; max-width: 168px;
+    background: rgba(10,18,28,.6); border: 1px solid rgba(130,180,220,.18);
+    border-radius: 10px; font-size: 11px; line-height: 1.7; opacity: .9; pointer-events: none;
+  }
+  #hint a { color: #9fd0f0; }
+  #dpad {
+    position: fixed; left: 14px; bottom: 16px; display: grid; gap: 6px;
+    grid-template-columns: 46px 46px 46px; grid-template-rows: 46px 46px 46px;
+    grid-template-areas: ". up ." "left . right" ". down .";
+  }
+  #dpad button { width: 46px; height: 46px; font-size: 16px; border-radius: 10px; }
+  #dpad button[data-k="up"] { grid-area: up; }
+  #dpad button[data-k="down"] { grid-area: down; }
+  #dpad button[data-k="left"] { grid-area: left; }
+  #dpad button[data-k="right"] { grid-area: right; }
+  #bottom {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; flex-direction: column; gap: 8px; align-items: center; width: 190px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: center; width: 100%; }
+  button {
+    font-family: inherit; font-size: 13px; color: #e8eef5; cursor: pointer;
+    background: rgba(30,55,80,.82); border: 1px solid rgba(130,180,220,.35);
+    border-radius: 9px; padding: 9px 12px; touch-action: none;
+  }
+  button:hover { background: rgba(45,85,125,.92); }
+  button.on { background: rgba(60,130,80,.88); border-color: rgba(130,230,150,.5); }
+  #thrWrap { display: flex; align-items: center; gap: 8px; width: 100%; }
+  #thrWrap span { font-size: 11px; min-width: 62px; }
+  input[type=range] { flex: 1; accent-color: #6fb4e8; height: 24px; }
+  #dpadLabel { position: fixed; left: 14px; bottom: 170px; font-size: 10px; opacity: .65; line-height: 1.6; }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; color: #cfe2f3; background: rgba(10,18,28,.55); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="loading">در حال بارگذاری سوخو ۳۵…</div>
+
+<div id="hud">
+  <div><b>Su-35 — سه‌بعدی</b></div>
+  <div>سرعت: <span id="spd">0</span> km/h</div>
+  <div>ارتفاع: <span id="alt">0</span> m</div>
+  <div>AoA: <span id="aoa">0</span>° &nbsp; β: <span id="beta">0</span>°</div>
+  <div>پیچ: <span id="pitch">0</span>° &nbsp; رول: <span id="roll">0</span>°</div>
+  <div>گاز: <span id="thr">0</span>% &nbsp; نازل: <span id="noz">0</span>°</div>
+  <div>TVC: <span id="tvcs">خاموش</span></div>
+  <div id="status" class="ok">پرواز عادی</div>
+</div>
+
+<div id="hint">
+  کشیدن انگشت = چرخش، رها = صفر.<br>
+  ↓ دماغه بالا، ↑ دماغه پایین، ←/→ غلت.<br>
+  کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، R ریست.<br>
+  <a href="../index.html">نمای دوبعدی</a>
+</div>
+
+<div id="dpadLabel">کنترل دقیق</div>
+<div id="dpad">
+  <button data-k="up" title="دماغه پایین">↑</button>
+  <button data-k="left" title="غلت به چپ">←</button>
+  <button data-k="right" title="غلت به راست">→</button>
+  <button data-k="down" title="دماغه بالا">↓</button>
+</div>
+
+<div id="bottom">
+  <div id="thrWrap"><span>گاز: <b id="thrLabel">70</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="70"></div>
+  <div class="row">
+    <button id="tvcBtn">TVC: خاموش</button>
+    <button id="resetBtn">ریست</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "../../preview/vendor/three.module.min.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js';
+import { FlightModel, clamp, qrot } from '../physics.js';
+
+const cv = document.getElementById('cv');
+const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+
+const scene = new THREE.Scene();
+const SKY_TOP = new THREE.Color(0x3d74b8);
+const SKY_HOR = new THREE.Color(0xb9d4ea);
+scene.fog = new THREE.Fog(SKY_HOR, 300, 16000);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 40000);
+
+// Lights (cheap)
+scene.add(new THREE.HemisphereLight(0xd4e6f7, 0x4a4636, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.9);
+sun.position.set(0.4, 1, 0.3);
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe2f3, 0.55);
+fill.position.set(-0.5, 0.4, -0.7);
+scene.add(fill);
+
+// Sky dome
+{
+  const skyGeo = new THREE.SphereGeometry(30000, 24, 12);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 hor; varying vec3 vP; void main(){ float h = normalize(vP).y; float t = smoothstep(0.0, 0.55, max(h, 0.0)); gl_FragColor = vec4(mix(hor, top, t), 1.0); }',
+  });
+  const sky = new THREE.Mesh(skyGeo, skyMat);
+  sky.renderOrder = -10;
+  scene.add(sky);
+}
+
+// Ground: large plane with a repeating grid texture (gives a sense of speed)
+{
+  const N = 256;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d');
+  g.fillStyle = '#3b4a35'; g.fillRect(0, 0, N, N);
+  g.fillStyle = 'rgba(120,140,95,.25)';
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * N, y = Math.random() * N, s = 6 + Math.random() * 22;
+    g.fillRect(x, y, s, s * (0.4 + Math.random()));
+  }
+  g.strokeStyle = 'rgba(190,200,170,.28)'; g.lineWidth = 2;
+  g.strokeRect(0, 0, N, N);
+  g.strokeStyle = 'rgba(190,200,170,.10)'; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    g.beginPath(); g.moveTo(i * N / 4, 0); g.lineTo(i * N / 4, N); g.stroke();
+    g.beginPath(); g.moveTo(0, i * N / 4); g.lineTo(N, i * N / 4); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(400, 400);
+  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(80000, 80000),
+    new THREE.MeshLambertMaterial({ map: tex })
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = 0;
+  scene.add(ground);
+}
+
+// A few soft clouds for depth and speed cue
+{
+  const N = 128;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(N / 2, N / 2, 4, N / 2, N / 2, N / 2);
+  grd.addColorStop(0, 'rgba(255,255,255,.85)');
+  grd.addColorStop(0.5, 'rgba(255,255,255,.35)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, N, N);
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.65, depthWrite: false, fog: true });
+  for (let i = 0; i < 70; i++) {
+    const s = new THREE.Sprite(mat);
+    s.position.set((Math.random() - 0.5) * 22000, 1200 + Math.random() * 2200, (Math.random() - 0.5) * 22000);
+    const sc = 500 + Math.random() * 900;
+    s.scale.set(sc, sc * 0.55, 1);
+    scene.add(s);
+  }
+}
+
+// Aircraft model
+const planeGroup = new THREE.Group();
+scene.add(planeGroup);
+let modelReady = false;
+const MODEL_FWD = new THREE.Vector3(0, 0, 1);
+const MODEL_UP = new THREE.Vector3(0, 1, 0);
+// Model is 22 m long; physics is in meters, so no scale change.
+fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
+  .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+  .then((buf) => new Promise((res, rej) => new GLTFLoader().parse(buf, '../../model/', res, rej)))
+  .then((gltf) => {
+    const m = gltf.scene;
+    m.traverse((o) => {
+      if (o.isMesh) {
+        o.frustumCulled = true;
+        const list = Array.isArray(o.material) ? o.material : [o.material];
+        for (const mat of list) { mat.side = THREE.DoubleSide; if (mat.map) mat.map.anisotropy = 4; }
+      }
+    });
+    planeGroup.add(m);
+    modelReady = true;
+    document.getElementById('loading').style.display = 'none';
+  })
+  .catch((err) => {
+    console.error(err);
+    document.getElementById('loading').textContent = 'خطا در بارگذاری مدل';
+  });
+
+// --- Flight model ---
+const model = new FlightModel();
+const FIXED = 1 / 120;
+let acc = 0, lastT = performance.now();
+
+// --- Inputs (same as 2D page) ---
+const input = {
+  dragPitch: 0, dragRoll: 0, dragging: false, sx: 0, sy: 0,
+  kb: { pitch: 0, roll: 0, yaw: 0 },
+  dp: { up: false, down: false, left: false, right: false },
+  throttle: 0.7,
+  tvc: false,
+};
+const MAXDRAG = 130;
+function curve(x) { const s = Math.sign(x); const a = Math.min(Math.abs(x), 1); return s * Math.pow(a, 1.4); }
+
+cv.addEventListener('pointerdown', (e) => {
+  input.dragging = true; input.sx = e.clientX; input.sy = e.clientY;
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', (e) => {
+  if (!input.dragging) return;
+  const dx = e.clientX - input.sx, dy = e.clientY - input.sy;
+  input.dragRoll = clamp(dx / MAXDRAG, -1, 1);
+  input.dragPitch = clamp(-dy / MAXDRAG, -1, 1);
+});
+function endDrag() { input.dragging = false; input.dragPitch = 0; input.dragRoll = 0; }
+cv.addEventListener('pointerup', endDrag);
+cv.addEventListener('pointercancel', endDrag);
+cv.addEventListener('pointerleave', () => { if (input.dragging) endDrag(); });
+
+document.querySelectorAll('#dpad button').forEach((b) => {
+  const k = b.dataset.k;
+  const on = () => { input.dp[k] = true; b.classList.add('on'); };
+  const off = () => { input.dp[k] = false; b.classList.remove('on'); };
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); on(); b.setPointerCapture(e.pointerId); });
+  b.addEventListener('pointerup', off);
+  b.addEventListener('pointercancel', off);
+  b.addEventListener('pointerleave', off);
+});
+
+const thrSlider = document.getElementById('thrSlider');
+const thrLabel = document.getElementById('thrLabel');
+thrSlider.addEventListener('input', () => {
+  input.throttle = Number(thrSlider.value) / 100;
+  thrLabel.textContent = thrSlider.value;
+});
+const tvcBtn = document.getElementById('tvcBtn');
+function refreshTvcBtn() {
+  tvcBtn.textContent = 'TVC: ' + (input.tvc ? 'روشن' : 'خاموش');
+  tvcBtn.classList.toggle('on', input.tvc);
+}
+tvcBtn.onclick = () => { input.tvc = !input.tvc; refreshTvcBtn(); };
+let camInit = false;
+document.getElementById('resetBtn').onclick = () => {
+  model.reset(); input.dragPitch = input.dragRoll = 0; camInit = false;
+  input.throttle = 0.7; thrSlider.value = 70; thrLabel.textContent = '70';
+};
+
+const keys = {};
+window.addEventListener('keydown', (e) => {
+  keys[e.key] = true;
+  if (e.key === 'r' || e.key === 'R') document.getElementById('resetBtn').click();
+  if (e.key === 'v' || e.key === 'V') { input.tvc = !input.tvc; refreshTvcBtn(); }
+  if (e.key === 't' || e.key === 'T') {
+    input.throttle = input.throttle > 0.5 ? 0 : 1;
+    thrSlider.value = Math.round(input.throttle * 100); thrLabel.textContent = thrSlider.value;
+  }
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+function readInputs() {
+  let pitch = curve(input.dragPitch);
+  let roll = curve(input.dragRoll);
+  let yaw = 0;
+  if (input.dp.down) pitch += 1;
+  if (input.dp.up) pitch -= 1;
+  if (input.dp.right) roll += 1;
+  if (input.dp.left) roll -= 1;
+  if (keys['ArrowDown']) pitch += 1;
+  if (keys['ArrowUp']) pitch -= 1;
+  if (keys['ArrowRight']) roll += 1;
+  if (keys['ArrowLeft']) roll -= 1;
+  if (keys['q'] || keys['Q']) yaw -= 1;
+  if (keys['e'] || keys['E']) yaw += 1;
+  return { pitch: clamp(pitch, -1, 1), roll: clamp(roll, -1, 1), yaw: clamp(yaw, -1, 1), throttle: input.throttle, tvc: input.tvc };
+}
+
+// --- HUD ---
+const el = (id) => document.getElementById(id);
+const els = {
+  spd: el('spd'), alt: el('alt'), aoa: el('aoa'), beta: el('beta'),
+  pitch: el('pitch'), roll: el('roll'), thr: el('thr'), noz: el('noz'),
+  tvcs: el('tvcs'), status: el('status'),
+};
+function updateHud(T) {
+  els.spd.textContent = T.spdKmh.toFixed(0);
+  els.alt.textContent = T.alt.toFixed(0);
+  els.aoa.textContent = T.alphaDeg.toFixed(0);
+  els.beta.textContent = T.betaDeg.toFixed(0);
+  els.pitch.textContent = T.pitchDeg.toFixed(0);
+  els.roll.textContent = T.rollDeg.toFixed(0);
+  els.thr.textContent = Math.round(T.throttle * 100);
+  els.noz.textContent = T.nozzlePitchDeg.toFixed(0);
+  els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
+  if (T.alphaDeg > 34) { els.status.textContent = 'استال / مانور بالا'; els.status.className = 'warn'; }
+  else { els.status.textContent = 'پرواز عادی'; els.status.className = 'ok'; }
+}
+
+// --- 3D helpers ---
+// Physics world (x fwd, y right, z down) -> Three (x, y up, z) : (-py, -pz, px)
+function toThree(v, out) { return out.set(-v[1], -v[2], v[0]); }
+const _fwdP = [0, 0, 0], _upP = [0, 0, 0];
+const vFwd = new THREE.Vector3(), vUp = new THREE.Vector3(), vX = new THREE.Vector3(), vPos = new THREE.Vector3();
+const mBasis = new THREE.Matrix4();
+const qPlane = new THREE.Quaternion();
+const qCam = new THREE.Quaternion();
+const qTarget = new THREE.Quaternion();
+const camPos = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
+const tmp = new THREE.Vector3();
+
+function updatePlaneTransform() {
+  const q = model.q;
+  const f = qrot(q, [1, 0, 0]);   // body forward
+  const u = qrot(q, [0, 0, -1]);  // body up
+  toThree(f, vFwd);
+  toThree(u, vUp);
+  vX.crossVectors(vUp, vFwd).normalize();
+  mBasis.makeBasis(vX, vUp, vFwd);
+  qPlane.setFromRotationMatrix(mBasis);
+  planeGroup.quaternion.copy(qPlane);
+  toThree(model.pos, vPos);
+  planeGroup.position.copy(vPos);
+}
+
+// Chase camera: behind the aircraft, fast smooth follow.
+const CAM_BACK = 32, CAM_UP = 5.0, CAM_AHEAD = 10, CAM_K = 6.5;
+function updateCamera(dt) {
+  // Desired chase orientation follows the aircraft (nose + up) with a soft lag.
+  qTarget.copy(qPlane);
+  if (!camInit) { qCam.copy(qTarget); camInit = true; }
+  else {
+    const k = 1 - Math.exp(-CAM_K * dt);
+    qCam.slerp(qTarget, k);
+  }
+  // Position: behind and above in camera frame, rigid to the lagged orientation (no bounce).
+  camPos.set(0, CAM_UP, -CAM_BACK).applyQuaternion(qCam).add(vPos);
+  lookAt.set(0, 1.2, CAM_AHEAD).applyQuaternion(qCam).add(vPos);
+  camera.position.copy(camPos);
+  camera.up.set(0, 1, 0).applyQuaternion(qCam);
+  camera.lookAt(lookAt);
+}
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+let buffetSeed = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - lastT) / 1000;
+  lastT = now;
+  if (dt > 0.1) dt = 0.1;
+  acc += dt;
+  const inp = readInputs();
+  let steps = 0;
+  while (acc >= FIXED && steps < 10) {
+    model.step(FIXED, inp);
+    acc -= FIXED;
+    steps++;
+  }
+  if (steps === 10) acc = 0;
+  const T = model.telemetry();
+  updatePlaneTransform();
+  updateCamera(dt);
+  // Buffet shake (visual only)
+  if (T.buffet > 0.05) {
+    buffetSeed += dt * 40;
+    const a = T.buffet * 0.12;
+    camera.rotateZ(Math.sin(buffetSeed * 1.7) * a);
+    camera.rotateX(Math.sin(buffetSeed * 2.3) * a * 0.6);
+  }
+  renderer.render(scene, camera);
+  updateHud(T);
+}
+requestAnimationFrame(frame);
+
+// For quick checks from the browser console
+window.__sim3d = { model, camera, planeGroup, scene, get qCam() { return qCam; } };
+</script>
+</body>
+</html>
