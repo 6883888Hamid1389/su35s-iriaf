@@ -279,7 +279,8 @@ with open(os.path.join(OUT, "su35_camo.png"), "wb") as _f:
 # ---------------------------------------------------------------------------
 # Superellipse rings (cross sections)
 # ---------------------------------------------------------------------------
-def super_ring(z, w, yt, yb, seg, p=2.3):
+def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None):
+    """Superellipse ring. w_bot narrows the lower half (belly tunnel)."""
     yc = (yt + yb) * 0.5
     ht = (yt - yb) * 0.5
     e = 2.0 / p
@@ -289,6 +290,9 @@ def super_ring(z, w, yt, yb, seg, p=2.3):
         cs, sn = math.cos(t), math.sin(t)
         x = w * math.copysign(abs(cs) ** e, cs)
         y = yc + ht * math.copysign(abs(sn) ** e, sn)
+        if w_bot is not None and y < yc:
+            k = clamp((yc - y) / ht)
+            x *= 1.0 - (1.0 - w_bot / w) * (k ** 1.5)
         pts.append((x, y, z))
     return pts
 
@@ -298,43 +302,74 @@ def super_ring(z, w, yt, yb, seg, p=2.3):
 # Numbers from the side/top 3-view: X = half width, YT/YB = top/bottom.
 # ---------------------------------------------------------------------------
 FUS = [
-    # z, half_width, y_top, y_bottom
-    (11.00, 0.020, -0.385, -0.435),   # nose tip (slightly drooped)
-    (10.70, 0.130, -0.270, -0.520),
-    (10.15, 0.300, -0.080, -0.600),
-    (9.45, 0.470, 0.180, -0.630),
-    (8.85, 0.565, 0.400, -0.640),
-    (8.50, 0.615, 0.630, -0.640),     # radome base
-    (8.05, 0.650, 0.700, -0.680),
-    (7.35, 0.690, 0.690, -0.740),     # windshield front
-    (6.55, 0.760, 0.740, -0.820),
-    (5.60, 0.840, 0.760, -0.900),
-    (4.40, 0.950, 0.820, -0.960),     # canopy rear
-    (3.20, 1.080, 0.850, -1.000),
-    (1.60, 1.230, 0.820, -1.060),
-    (0.00, 1.330, 0.720, -1.100),
-    (-1.80, 1.380, 0.560, -1.020),
-    (-3.60, 1.380, 0.420, -0.840),
-    (-5.20, 1.230, 0.320, -0.680),
-    (-6.60, 0.980, 0.230, -0.580),
-    (-7.80, 0.700, 0.110, -0.550),
-    (-8.80, 0.700, 0.050, -0.470),
-    (-9.05, 0.735, 0.040, -0.450),   # fills the gap between the nozzles
-    (-9.50, 0.560, 0.010, -0.420),
-    (-10.00, 0.400, -0.050, -0.400),
-    (-10.55, 0.250, -0.120, -0.380),
-    (-10.92, 0.070, -0.190, -0.310),
+    # z, half_width, y_top, y_bottom, belly_half_width (None = full ellipse)
+    (8.45, 0.640, 0.620, -0.660, None),   # radome base (matches the ogive ring)
+    (8.05, 0.665, 0.680, -0.690, None),
+    (7.35, 0.700, 0.690, -0.740, None),   # windshield front
+    (6.55, 0.760, 0.740, -0.820, None),
+    (5.60, 0.840, 0.760, -0.900, None),
+    (4.40, 0.950, 0.820, -0.940, 0.78),   # canopy rear / belly tunnel starts
+    (3.20, 1.080, 0.850, -0.860, 0.62),
+    (1.60, 1.230, 0.820, -0.740, 0.52),
+    (0.00, 1.330, 0.720, -0.720, 0.50),   # tunnel between the intakes
+    (-1.80, 1.380, 0.560, -0.740, 0.50),
+    (-3.60, 1.380, 0.420, -0.800, 0.60),
+    (-5.20, 1.230, 0.320, -0.680, 0.72),
+    (-6.60, 0.980, 0.240, -0.600, None),
+    (-7.60, 0.740, 0.160, -0.580, None),  # tail boom narrows between the nacelles
+    (-8.40, 0.560, 0.120, -0.550, None),
+    (-9.10, 0.410, 0.100, -0.540, None),
+    (-9.70, 0.385, 0.080, -0.520, None),
+    (-10.10, 0.335, 0.030, -0.480, None),
+    (-10.34, 0.255, -0.040, -0.420, None),
+    (-10.48, 0.155, -0.130, -0.340, None),
+    (-10.55, 0.060, -0.220, -0.290, None),
 ]
-NOSE_TIP = (0.0, -0.41, 11.01)
-TAIL_TIP = (0.0, -0.25, -11.02)
+TAIL_TIP = (0.0, -0.255, -10.58)
 FUS_SEG = 24
+
+# Radome: circular tangent ogive. Length 2.5 m, base radius 0.64 m, sharp tip.
+RAD_BASE_Z, RAD_TIP_Z, RAD_R = 8.45, 10.95, 0.640
+RAD_L = RAD_TIP_Z - RAD_BASE_Z
+RAD_BASE_Y, RAD_TIP_Y = -0.02, -0.36
+RAD_RHO = (RAD_R * RAD_R + RAD_L * RAD_L) / (2 * RAD_R)
+NOSE_TIP = (0.0, RAD_TIP_Y, RAD_TIP_Z)
+
+
+def rad_radius(x):
+    """Tangent-ogive radius at distance x behind the nose tip."""
+    return math.sqrt(max(0.0, RAD_RHO * RAD_RHO - (RAD_L - x) ** 2)) + RAD_R - RAD_RHO
+
+
+def rad_axis_y(x):
+    """Drooped radome axis: y at distance x behind the tip."""
+    return RAD_TIP_Y + (RAD_BASE_Y - RAD_TIP_Y) * (x / RAD_L)
+
+
+def fus_section(z):
+    """(half_width, y_top, y_bottom) of the fuselage at z."""
+    for k in range(len(FUS) - 1):
+        z1, z2 = FUS[k][0], FUS[k + 1][0]
+        if z2 <= z <= z1:
+            t = (z1 - z) / (z1 - z2)
+            return tuple(FUS[k][i] + (FUS[k + 1][i] - FUS[k][i]) * t for i in (1, 2, 3))
+    return FUS[-1][1], FUS[-1][2], FUS[-1][3]
+
+
+def fus_bottom_y(z, x=0.0, p=2.3):
+    """Y of the fuselage underside at (x, z)."""
+    w, yt, yb = fus_section(z)
+    yc = 0.5 * (yt + yb)
+    ht = 0.5 * (yt - yb)
+    t = clamp(abs(x) / w)
+    return yc - ht * (1.0 - t ** p) ** (1.0 / p)
 
 
 def fus_mat(cen):
     x, y, z = cen
-    if z > 8.50:
+    if z > RAD_BASE_Z:
         return "radome"
-    if z < -10.85:
+    if z < -10.48:
         return "metal_dark"
     if y < -0.42:
         return "belly"
@@ -342,7 +377,48 @@ def fus_mat(cen):
 
 
 def build_fuselage():
-    rings = [super_ring(z, w, yt, yb, FUS_SEG) for (z, w, yt, yb) in FUS]
+    # Nose radome: circular ogive that narrows smoothly to a sharp tip.
+    xs = [0.05, 0.14, 0.28, 0.46, 0.68, 0.95, 1.28, 1.66, 2.06, RAD_L]
+    rad_rings = []
+    for x in xs:
+        r = rad_radius(x)
+        yc = rad_axis_y(x)
+        rad_rings.append(super_ring(RAD_TIP_Z - x, r, yc + r, yc - r, FUS_SEG, p=2.0))
+    for k in range(len(rad_rings) - 1):
+        ra, rb = rad_rings[k], rad_rings[k + 1]
+        for i in range(FUS_SEG):
+            j = (i + 1) % FUS_SEG
+            a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+            cen = centroid(a, b, c)
+            yc = rad_axis_y(RAD_TIP_Z - cen[2])
+            quad("radome_nose", "radome", a, b, c, d, (cen[0], cen[1] - yc, 0.0))
+    for i in range(FUS_SEG):
+        j = (i + 1) % FUS_SEG
+        tri("radome_nose", "radome", rad_rings[0][i], rad_rings[0][j], NOSE_TIP, (0, 0, 1))
+
+    # Pitot boom ahead of the tip (thin dark rod along the radome axis).
+    prof = [(11.40, 0.006), (11.31, 0.013), (11.10, 0.017), (10.92, 0.024)]
+    pseg = 6
+    slope = (RAD_TIP_Y - RAD_BASE_Y) / RAD_L
+    prings, pcen = [], []
+    for (z, r) in prof:
+        yc = RAD_TIP_Y + slope * (z - RAD_TIP_Z)
+        pcen.append((0.0, yc, z))
+        prings.append([(r * math.cos(2 * math.pi * i / pseg),
+                        yc + r * math.sin(2 * math.pi * i / pseg), z) for i in range(pseg)])
+    for k in range(len(prings) - 1):
+        for i in range(pseg):
+            j = (i + 1) % pseg
+            a, b, c, d = prings[k][i], prings[k][j], prings[k + 1][j], prings[k + 1][i]
+            cen = centroid(a, b, c)
+            cy = 0.5 * (pcen[k][1] + pcen[k + 1][1])
+            quad("pitot", "metal_dark", a, b, c, d, (cen[0], cen[1] - cy, 0.0))
+    for i in range(pseg):
+        j = (i + 1) % pseg
+        tri("pitot", "metal_dark", prings[0][i], prings[0][j], pcen[0], (0, 0, 1))
+
+    # Fuselage + tail boom.
+    rings = [super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb) for (z, w, yt, yb, wb) in FUS]
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
         yc = 0.25 * (FUS[r][2] + FUS[r][3] + FUS[r + 1][2] + FUS[r + 1][3])
@@ -351,13 +427,12 @@ def build_fuselage():
             a, b, c, d = ra[i], ra[j], rb[j], rb[i]
             cen = centroid(a, b, c)
             want = (cen[0], cen[1] - yc, 0.0)
-            if -10.85 < cen[2] < 8.50 and cen[1] > -0.42:
+            if cen[2] > -10.48 and cen[1] > -0.42:
                 quad_sub("fuselage", fus_mat, a, b, c, d, want, depth=0)
             else:
                 emit_quad("fuselage", fus_mat, a, b, c, d, want)
     for i in range(FUS_SEG):
         j = (i + 1) % FUS_SEG
-        tri("fuselage", "radome", rings[0][i], rings[0][j], NOSE_TIP, (0, 0, 1))
         tri("fuselage", "metal_dark", rings[-1][i], rings[-1][j], TAIL_TIP, (0, 0, -1))
 
 
@@ -422,6 +497,24 @@ def sphere(part, mat, c, r, seg=8, rows=4):
 # ---------------------------------------------------------------------------
 # Horizontal surfaces built from a top-view (x, z) polygon as a thin prism
 # ---------------------------------------------------------------------------
+def loft_box_z(part, mat, secs, front_mat=None, back_mat=None):
+    """Closed box lofted along Z. secs: (z, x0, x1, y0, y1), front (largest z) first."""
+    rings = []
+    for (z, x0, x1, y0, y1) in secs:
+        rings.append([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)])
+    for k in range(len(rings) - 1):
+        ra, rb = rings[k], rings[k + 1]
+        cx = 0.5 * (secs[k][1] + secs[k][2])
+        cy = 0.5 * (secs[k][3] + secs[k][4])
+        for i in range(4):
+            j = (i + 1) % 4
+            a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+            cen = centroid(a, b, c)
+            quad(part, mat, a, b, c, d, (cen[0] - cx, cen[1] - cy, 0.0))
+    quad(part, front_mat or mat, rings[0][0], rings[0][1], rings[0][2], rings[0][3], (0, 0, 1))
+    quad(part, back_mat or mat, rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3], (0, 0, -1))
+
+
 def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0):
     poly = ccw(poly_xz)
     n = len(poly)
@@ -475,6 +568,68 @@ def build_wing():
 
     prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=0)
     mirror_x("wing_r")
+
+
+# ---------------------------------------------------------------------------
+# Underside detail: underwing pylons, flap actuator fairings, ventral blade
+# antennas, and the countermeasure dispenser boxes under the tail boom.
+# ---------------------------------------------------------------------------
+def build_underwing():
+    part = "under_r"
+    # Two weapon pylons per wing (streamlined, light grey).
+    for xc in (2.95, 4.75):
+        yb = -0.20 - wing_thick(xc, 0.0)
+        zf, zb = -2.45, -4.15
+        secs = [
+            (zf, xc - 0.020, xc + 0.020, yb + 0.02, yb - 0.040),
+            (zf - 0.40, xc - 0.050, xc + 0.050, yb + 0.02, yb - 0.165),
+            (zb + 0.20, xc - 0.050, xc + 0.050, yb + 0.02, yb - 0.165),
+            (zb, xc - 0.020, xc + 0.020, yb + 0.02, yb - 0.035),
+        ]
+        loft_box_z(part, "belly", secs, front_mat="metal_dark", back_mat="metal_dark")
+
+    # Flap actuator fairings near the trailing edge.
+    def te_z(x):
+        return -4.98 - (x - 2.33) * (1.22 / (7.30 - 2.33))
+
+    for xc in (3.35, 4.75, 6.10):
+        yb = -0.20 - wing_thick(xc, 0.0)
+        zc = te_z(xc) + 0.40
+        secs = [
+            (zc + 0.30, xc - 0.020, xc + 0.020, yb + 0.02, yb - 0.012),
+            (zc + 0.10, xc - 0.050, xc + 0.050, yb + 0.02, yb - 0.062),
+            (zc - 0.16, xc - 0.048, xc + 0.048, yb + 0.02, yb - 0.058),
+            (zc - 0.34, xc - 0.018, xc + 0.018, yb + 0.02, yb - 0.012),
+        ]
+        loft_box_z(part, "belly", secs)
+    mirror_x(part)
+
+
+def build_under_antennas():
+    for (z0, h) in ((9.28, 0.085), (6.95, 0.105), (0.85, 0.110), (-2.60, 0.100)):
+        if z0 > RAD_BASE_Z:
+            x = RAD_TIP_Z - z0
+            y0 = rad_axis_y(x) - rad_radius(x)
+        else:
+            y0 = fus_bottom_y(z0, 0.0)
+        a = (0.0, y0 + 0.02, z0 + 0.11)
+        b = (0.0, y0 + 0.02, z0 - 0.13)
+        c = (0.0, y0 - h, z0 - 0.20)
+        d = (0.0, y0 - h + 0.03, z0 - 0.07)
+        quad("ant_v", "metal_dark", a, b, c, d, (1, 0, 0))
+        quad("ant_v", "metal_dark", a, b, c, d, (-1, 0, 0))
+
+
+def build_tail_boxes():
+    """Countermeasure dispenser boxes under the tail boom (production Su-35S)."""
+    for (z0, z1) in ((-9.42, -9.62), (-9.70, -9.90)):
+        for xc in (-0.135, 0.135):
+            yc = fus_bottom_y(0.5 * (z0 + z1), xc)
+            secs = [
+                (z0, xc - 0.055, xc + 0.055, yc + 0.05, yc - 0.028),
+                (z1, xc - 0.055, xc + 0.055, yc + 0.05, yc - 0.028),
+            ]
+            loft_box_z("tail_boxes", "metal_dark", secs)
 
 
 # ---------------------------------------------------------------------------
@@ -630,9 +785,9 @@ def build_engines():
                 (-7.55, 0.61, 0.60, -0.50)],
                lambda cen: "belly" if cen[1] < -0.82 else camo_mat(cen))
 
-    # nozzle: petal ring with slight ripple
+    # nozzle: petal ring with slight ripple (titanium grey, dark exit lip)
     def noz_mat(cen, want):
-        return "metal" if cen[2] > -7.74 else "metal_dark"
+        return "metal" if cen[2] > -8.72 else "metal_dark"
 
     lathe_z(part, cx, -0.50,
             [(-7.55, 0.585), (-7.75, 0.625), (-8.35, 0.60), (-8.75, 0.56), (-9.00, 0.525)],
@@ -659,16 +814,23 @@ def build_engines():
 def build_intakes():
     part = "intake_r"
     # front opening: top lip at z=1.85, bottom lip at z=1.00
-    it = (0.52, -0.42, 1.85)   # inner top
-    ot = (1.36, -0.42, 1.85)   # outer top
+    it = (0.50, -0.27, 1.85)   # inner top (tucked under the LERX)
+    ot = (1.38, -0.36, 1.85)   # outer top
     ib = (0.52, -1.04, 1.00)   # inner bottom
-    ob = (1.36, -1.04, 1.00)   # outer bottom
+    ob = (1.38, -1.04, 1.00)   # outer bottom
     # back (buried in wing/nacelle)
-    itb = (0.70, -0.28, -3.60)
-    otb = (1.48, -0.28, -3.60)
+    itb = (0.66, -0.22, -3.60)
+    otb = (1.50, -0.32, -3.60)
     ibb = (0.70, -0.94, -3.60)
-    obb = (1.48, -0.94, -3.60)
+    obb = (1.50, -0.94, -3.60)
     quad(part, "black", it, ot, ob, ib, (0, 0.55, 0.84))          # opening
+    # projecting lower lip at the intake mouth
+    ib2 = (0.50, -1.105, 1.09)
+    ob2 = (1.40, -1.105, 1.09)
+    quad(part, "camo", ib, ob, ob2, ib2, (0, -0.35, 0.94))
+    quad(part, "belly", ib2, ob2, ob, ib, (0, -1, 0))
+    tri(part, "belly", ib2, ib, (0.52, -1.04, 0.93), (-1, 0, 0))
+    tri(part, "belly", ob2, ob, (1.38, -1.04, 0.93), (1, 0, 0))
     quad(part, "camo", ot, it, itb, otb, (0, 1, 0))               # top ramp
     quad(part, "belly", ib, ob, obb, ibb, (0, -1, 0))             # bottom
     quad(part, "camo", ob, ot, otb, obb, (1, 0, 0))               # outer wall
@@ -748,6 +910,9 @@ build_engines()
 build_intakes()
 build_tip_missiles()
 build_antennas()
+build_underwing()
+build_under_antennas()
+build_tail_boxes()
 
 # ---------------------------------------------------------------------------
 # Stats

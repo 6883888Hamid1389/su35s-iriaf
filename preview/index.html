@@ -15,7 +15,9 @@
     backdrop-filter: blur(6px);
   }
   #hud b { color: #9fd0f0; }
-  .btns { position: fixed; bottom: 16px; right: 14px; display: flex; gap: 8px; }
+  .btns { position: fixed; bottom: 16px; right: 14px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .btns .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .btns .row.views button { padding: 6px 10px; font-size: 12px; }
   button {
     font-family: inherit; font-size: 13px; color: #e8eef5; cursor: pointer;
     background: rgba(30, 55, 80, .8); border: 1px solid rgba(130, 180, 220, .35);
@@ -34,8 +36,18 @@
   <span style="opacity:.75">بکش تا بچرخه • اسکرول = زوم</span>
 </div>
 <div class="btns">
-  <button id="rot">چرخش خودکار: روشن</button>
-  <button id="wire">وایرفریم: خاموش</button>
+  <div class="row views">
+    <button data-view="34">نمای ۳۴</button>
+    <button data-view="bottom">زیر</button>
+    <button data-view="top">بالا</button>
+    <button data-view="side">پهلو</button>
+    <button data-view="front">جلو</button>
+    <button data-view="rear">دُم</button>
+  </div>
+  <div class="row">
+    <button id="rot">چرخش خودکار: روشن</button>
+    <button id="wire">وایرفریم: خاموش</button>
+  </div>
 </div>
 
 <script type="importmap">
@@ -81,6 +93,10 @@ scene.add(fill);
 const rim = new THREE.DirectionalLight(0x9fc2e4, 1.2);
 rim.position.set(-12, 8, -18);
 scene.add(rim);
+// Light from below so the underside details stay visible when looking up.
+const under = new THREE.DirectionalLight(0xdbe9f7, 1.15);
+under.position.set(3, -14, 7);
+scene.add(under);
 
 // Simple matte ground pad for scale
 const pad = new THREE.Mesh(
@@ -98,7 +114,7 @@ let model = null;
 let wireOn = false;
 const params = new URLSearchParams(location.search);
 
-// Fixed camera views for checking the shape: ?view=top | side | front | rear | 34
+// Fixed camera views for checking the shape: ?view=top | bottom | side | front | rear | 34
 function setView(name) {
   if (!model) return;
   autoRotate = false;
@@ -113,6 +129,7 @@ function setView(name) {
   pad.visible = false;
   camera.up.set(0, 1, 0);
   if (name === 'top') { camera.up.set(0, 0, 1); camera.position.set(c.x, c.y + d * 1.55, c.z); }
+  else if (name === 'bottom') { camera.up.set(0, 0, 1); camera.position.set(c.x, c.y - d * 1.55, c.z); }
   else if (name === 'side') { camera.position.set(c.x + d * 1.55, c.y + 0.3, c.z); }
   else if (name === 'front') { camera.position.set(c.x, c.y + 0.4, c.z + d * 1.15); }
   else if (name === 'rear') { camera.position.set(c.x + d * 0.75, c.y + d * 0.30, c.z - d * 1.15); }
@@ -165,11 +182,19 @@ if (params.get('load') === 'obj') {
     new OBJLoader().setMaterials(materials).load('../model/su35_iriaf.obj', onLoaded, undefined, onLoadError);
   }, undefined, onLoadError);
 } else {
-  new GLTFLoader().load('../model/su35_iriaf.glb', (gltf) => onLoaded(gltf.scene), undefined, onLoadError);
+  // Fetch with no-store so a new model build is never hidden by the browser cache.
+  fetch('../model/su35_iriaf.glb', { cache: 'no-store' })
+    .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then((buf) => new Promise((resolve, reject) => new GLTFLoader().parse(buf, '../model/', resolve, reject)))
+    .then((gltf) => onLoaded(gltf.scene))
+    .catch(onLoadError);
 }
 
 const rotBtn = document.getElementById('rot');
 const wireBtn = document.getElementById('wire');
+document.querySelectorAll('.views button').forEach((b) => {
+  b.onclick = () => setView(b.dataset.view);
+});
 let autoRotate = true;
 rotBtn.onclick = () => {
   autoRotate = !autoRotate;
