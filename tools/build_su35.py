@@ -189,10 +189,10 @@ def triangulate(poly):
 
 # ---------------------------------------------------------------------------
 # Camouflage texture: light blue-grey base with dark blue blotches (IRIAF
-# Su-35). Tileable 256x256 PNG; each tile covers 8 x 8 meters in world space.
+# Su-35). Tileable 512x512 PNG; each tile covers 8 x 8 meters in world space.
 # Faces are box-projected (top / side / front) so the blotches wrap cleanly.
 # ---------------------------------------------------------------------------
-TEX_SIZE = 256
+TEX_SIZE = 512
 TEX_METERS = 8.0
 TEX_SCALE = 1.0 / TEX_METERS
 CAMO_LIGHT = (0.60, 0.71, 0.79)
@@ -300,43 +300,81 @@ def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None, w_top=None):
     return pts
 
 
+def body_ring(z, ws, ys, yt, wt, yb, wb):
+    """Rear-fuselage ring: flat-topped spine (half width wt at yt), sloped sides
+    down to a shoulder (ws, ys) at wing-top level, then down and in to the belly
+    tunnel (half width wb at yb). Same point count and order as super_ring(32)."""
+    SL, TP, LOW = 5, 4, 5
+    crown = min(0.06, 0.30 * max(0.0, yt - ys))
+    ytk = yt - crown
+    d = ytk - ys
+    upper_right = [(0.0, yt)]
+    for j in range(1, TP + 1):
+        x = wt * j / TP
+        upper_right.append((x, yt - crown * (x / wt) ** 1.6))
+    p0 = (wt, ytk)
+    p1 = (wt + 0.35 * (ws - wt), ytk - 0.06 * d)
+    p2 = (wt + 0.80 * (ws - wt), ys + 0.30 * d)
+    p3 = (ws, ys)
+    for k in range(1, SL + 1):
+        s = k / SL
+        b0, b1, b2, b3 = (1 - s) ** 3, 3 * s * (1 - s) ** 2, 3 * s * s * (1 - s), s ** 3
+        upper_right.append((b0 * p0[0] + b1 * p1[0] + b2 * p2[0] + b3 * p3[0],
+                            b0 * p0[1] + b1 * p1[1] + b2 * p2[1] + b3 * p3[1]))
+    ring = list(reversed(upper_right)) + [(-x, y) for (x, y) in upper_right[1:]]
+    side = []
+    for k in range(1, LOW + 1):
+        s = k / LOW
+        side.append((wb + (ws - wb) * (1 - s) ** 1.5, ys - (ys - yb) * s))
+    ring += [(-x, y) for (x, y) in side]
+    ring += [(-0.5 * wb, yb), (0.0, yb), (0.5 * wb, yb)]
+    ring += [(x, y) for (x, y) in reversed(side)]
+    return [(x, y, z) for (x, y) in ring]
+
+
 # ---------------------------------------------------------------------------
 # Fuselage (central body + nose + tail boom, lofted)
 # Numbers from the side/top 3-view: X = half width, YT/YB = top/bottom.
 # ---------------------------------------------------------------------------
 FUS = [
-    # z, half_width, y_top, y_bottom, belly_half_width, top_half_width (None = full)
-    (8.45, 0.640, 0.620, -0.660, None, None),   # radome base (matches the ogive ring)
-    (8.05, 0.665, 0.680, -0.690, None, None),
-    (7.35, 0.700, 0.690, -0.740, None, None),   # windshield front
-    (6.55, 0.760, 0.740, -0.820, None, None),
-    (5.60, 0.840, 0.760, -0.900, None, None),
-    (4.40, 0.950, 0.820, -0.940, 0.78, 0.60),   # canopy rear / belly tunnel starts
-    (3.20, 1.080, 0.850, -0.860, 0.62, 0.60),
-    (1.60, 1.230, 0.820, -0.740, 0.52, 0.60),
-    (0.00, 1.330, 0.720, -0.720, 0.50, 0.60),   # tunnel between the intakes
-    (-1.80, 1.380, 0.560, -0.740, 0.50, 0.58),
-    (-3.60, 1.560, 0.420, -0.800, 0.60, None),  # rear deck fairs over the nacelles
-    (-4.60, 1.680, 0.380, -0.770, 0.64, None),
-    (-5.60, 1.780, 0.320, -0.720, 0.70, None),
-    (-6.70, 1.840, 0.240, -0.650, None, None),
-    (-7.35, 1.820, 0.190, -0.600, None, None),
-    (-7.80, 1.380, 0.110, -0.560, None, None),
-    (-8.40, 0.460, 0.120, -0.550, None, None),  # tail boom between the nozzles
-    (-9.10, 0.340, 0.090, -0.530, None, None),
-    (-9.70, 0.310, 0.050, -0.490, None, None),
-    (-10.10, 0.300, 0.000, -0.450, None, None),
-    (-10.34, 0.240, -0.060, -0.390, None, None),
-    (-10.48, 0.150, -0.150, -0.320, None, None),
-    (-10.55, 0.060, -0.220, -0.280, None, None),
+    # z, half_width, shoulder_y, y_top, top_half_width, y_bottom, belly_half_width, tent
+    (8.45, 0.640, None, 0.620, None, -0.660, None, False),   # radome base (round, axis y=-0.02)
+    (8.05, 0.665, None, 0.645, None, -0.685, None, False),
+    (7.35, 0.700, None, 0.680, None, -0.720, None, False),   # windshield front
+    (6.55, 0.760, None, 0.740, None, -0.820, None, False),
+    (5.60, 0.840, None, 0.780, None, -0.900, None, False),
+    (4.60, 0.920, None, 0.830, 0.65, -0.940, 0.80, False),
+    # Behind the canopy: narrow spine on top, sides sloping out to the wing-top
+    # shoulder, belly tunnel between the intakes.
+    (4.20, 0.930, 0.08, 0.880, 0.42, -0.930, 0.74, True),
+    (3.20, 0.960, 0.06, 0.850, 0.42, -0.860, 0.60, True),
+    (1.60, 1.000, 0.04, 0.790, 0.44, -0.740, 0.50, True),
+    (0.00, 1.050, 0.03, 0.700, 0.46, -0.720, 0.50, True),
+    (-1.80, 1.120, 0.02, 0.580, 0.48, -0.740, 0.50, True),
+    (-3.00, 1.260, 0.02, 0.510, 0.68, -0.780, 0.56, True),
+    (-3.60, 1.400, 0.02, 0.460, 0.90, -0.800, 0.60, True),  # rear deck widens over the nacelles
+    (-4.60, 1.620, 0.00, 0.400, 1.35, -0.770, 0.64, True),
+    (-5.60, 1.760, -0.02, 0.330, 1.60, -0.720, 0.70, True),
+    (-6.70, 1.850, -0.04, 0.250, 1.72, -0.650, 0.72, True),
+    (-7.35, 1.830, -0.05, 0.200, 1.68, -0.600, 0.70, True),
+    # tail boom between the nozzles
+    (-7.80, 1.380, None, 0.110, None, -0.560, None, False),
+    (-8.40, 0.460, None, 0.120, None, -0.550, None, False),
+    (-9.10, 0.340, None, 0.090, None, -0.530, None, False),
+    (-9.70, 0.310, None, 0.050, None, -0.490, None, False),
+    (-10.10, 0.300, None, 0.000, None, -0.450, None, False),
+    (-10.34, 0.240, None, -0.060, None, -0.390, None, False),
+    (-10.48, 0.150, None, -0.150, None, -0.320, None, False),
+    (-10.55, 0.060, None, -0.220, None, -0.280, None, False),
 ]
 TAIL_TIP = (0.0, -0.255, -10.58)
-FUS_SEG = 24
+FUS_SEG = 32
 
 # Radome: circular tangent ogive. Length 2.5 m, base radius 0.64 m, sharp tip.
 RAD_BASE_Z, RAD_TIP_Z, RAD_R = 8.45, 10.95, 0.640
 RAD_L = RAD_TIP_Z - RAD_BASE_Z
-RAD_BASE_Y, RAD_TIP_Y = -0.02, -0.36
+# Straight axis: the radome is a circular cone of revolution, symmetric top/bottom and left/right.
+RAD_BASE_Y, RAD_TIP_Y = -0.02, -0.02
 RAD_RHO = (RAD_R * RAD_R + RAD_L * RAD_L) / (2 * RAD_R)
 NOSE_TIP = (0.0, RAD_TIP_Y, RAD_TIP_Z)
 
@@ -357,8 +395,8 @@ def fus_section(z):
         z1, z2 = FUS[k][0], FUS[k + 1][0]
         if z2 <= z <= z1:
             t = (z1 - z) / (z1 - z2)
-            return tuple(FUS[k][i] + (FUS[k + 1][i] - FUS[k][i]) * t for i in (1, 2, 3))
-    return FUS[-1][1], FUS[-1][2], FUS[-1][3]
+            return tuple(FUS[k][i] + (FUS[k + 1][i] - FUS[k][i]) * t for i in (1, 3, 5))
+    return FUS[-1][1], FUS[-1][3], FUS[-1][5]
 
 
 def fus_bottom_y(z, x=0.0, p=2.3):
@@ -383,7 +421,7 @@ def fus_mat(cen):
 
 def build_fuselage():
     # Nose radome: circular ogive that narrows smoothly to a sharp tip.
-    xs = [0.05, 0.14, 0.28, 0.46, 0.68, 0.95, 1.28, 1.66, 2.06, RAD_L]
+    xs = [0.05, 0.12, 0.22, 0.35, 0.52, 0.74, 1.00, 1.30, 1.62, 1.96, 2.26, RAD_L]
     rad_rings = []
     for x in xs:
         r = rad_radius(x)
@@ -403,11 +441,10 @@ def build_fuselage():
 
     # Pitot boom ahead of the tip (thin dark rod along the radome axis).
     prof = [(11.40, 0.006), (11.31, 0.013), (11.10, 0.017), (10.92, 0.024)]
-    pseg = 6
-    slope = (RAD_TIP_Y - RAD_BASE_Y) / RAD_L
+    pseg = 8
     prings, pcen = [], []
     for (z, r) in prof:
-        yc = RAD_TIP_Y + slope * (z - RAD_TIP_Z)
+        yc = RAD_TIP_Y
         pcen.append((0.0, yc, z))
         prings.append([(r * math.cos(2 * math.pi * i / pseg),
                         yc + r * math.sin(2 * math.pi * i / pseg), z) for i in range(pseg)])
@@ -423,10 +460,15 @@ def build_fuselage():
         tri("pitot", "metal_dark", prings[0][i], prings[0][j], pcen[0], (0, 0, 1))
 
     # Fuselage + tail boom.
-    rings = [super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb, w_top=wt) for (z, w, yt, yb, wb, wt) in FUS]
+    rings = []
+    for (z, w, ys, yt, wt, yb, wb, tent) in FUS:
+        if tent:
+            rings.append(body_ring(z, w, ys, yt, wt, yb, wb))
+        else:
+            rings.append(super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb, w_top=wt))
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
-        yc = 0.25 * (FUS[r][2] + FUS[r][3] + FUS[r + 1][2] + FUS[r + 1][3])
+        yc = 0.25 * (FUS[r][3] + FUS[r][5] + FUS[r + 1][3] + FUS[r + 1][5])
         for i in range(FUS_SEG):
             j = (i + 1) % FUS_SEG
             a, b, c, d = ra[i], ra[j], rb[j], rb[i]
@@ -456,10 +498,37 @@ CANOPY = [
     (4.50, 0.400, 1.030, 0.680),
     (4.20, 0.220, 0.880, 0.700),
 ]
-CAN_SEG = 12
+CAN_SEG = 16
+
+
+def canopy_sec(z):
+    """(half_width, y_top, y_bottom) of the canopy at z (linear between rows)."""
+    for k in range(len(CANOPY) - 1):
+        z1, z2 = CANOPY[k][0], CANOPY[k + 1][0]
+        if z2 <= z <= z1:
+            t = (z1 - z) / (z1 - z2)
+            return tuple(CANOPY[k][i] + (CANOPY[k + 1][i] - CANOPY[k][i]) * t for i in (1, 2, 3))
+    return CANOPY[-1][1], CANOPY[-1][2], CANOPY[-1][3]
+
+
+def build_canopy_frame(z0, z1, mat="camo"):
+    """Painted frame hoop around the bubble between z0 and z1 (slightly proud of the glass)."""
+    rings = []
+    for z in (z0, z1):
+        w, yt, yb = canopy_sec(z)
+        rings.append(super_ring(z, w + 0.018, yt + 0.018, yb - 0.01, CAN_SEG, p=2.0))
+    ra, rb = rings
+    yc = 0.5 * (canopy_sec(z0)[1] + canopy_sec(z0)[2])
+    for i in range(CAN_SEG):
+        j = (i + 1) % CAN_SEG
+        a, b, c, d = ra[i], ra[j], rb[j], rb[i]
+        cen = centroid(a, b, c)
+        quad("canopy_frame", mat, a, b, c, d, (cen[0], cen[1] - yc, 0.0))
 
 
 def build_canopy():
+    build_canopy_frame(6.64, 6.46)   # windshield arch
+    build_canopy_frame(4.40, 4.26)   # rear frame arch
     rings = [super_ring(z, w, yt, yb, CAN_SEG, p=2.0) for (z, w, yt, yb) in CANOPY]
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
@@ -546,8 +615,8 @@ def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, 
 # Measured planform: 42 deg leading edge, tip at x=7.30, tip chord 1.9 m.
 # ---------------------------------------------------------------------------
 WING_POLY = [
-    (0.50, 8.10), (0.63, 7.60), (0.72, 6.80), (0.81, 6.18), (1.00, 4.88),
-    (1.22, 3.57), (1.51, 2.26), (1.95, 0.96), (2.33, 0.17),   # LERX -> wing root LE
+    (0.40, 8.10), (0.50, 7.60), (0.58, 6.80), (0.66, 6.18), (0.80, 4.88),
+    (1.18, 3.57), (1.51, 2.26), (1.95, 0.96), (2.33, 0.17),   # LERX -> wing root LE
     (7.30, -4.30),                                             # wing tip LE
     (7.30, -6.20),                                             # wing tip TE
     (2.33, -4.98),                                             # wing root TE
@@ -571,7 +640,7 @@ def build_wing():
             return "belly"
         return "camo"
 
-    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=0)
+    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=1)
     mirror_x("wing_r")
 
 
