@@ -52,7 +52,7 @@ const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 90, 110, 150, 1
 const CL_T = [0.00, 0.30, 0.55, 0.78, 0.96, 1.10, 1.20, 1.18, 1.10, 0.92, 0.75, 0.60, 0.50, 0.42, 0.30, 0.12, 0.00];
 const CD_T = [0.02, 0.03, 0.05, 0.08, 0.13, 0.20, 0.30, 0.45, 0.65, 1.00, 1.40, 1.80, 2.20, 2.60, 3.20, 4.00, 4.50];
 // Cm0: negative = nose-down restoring; near/above zero at high AoA = post-stall departure.
-const CM0_T = [0.00, -0.03, -0.06, -0.09, -0.12, -0.14, -0.15, -0.13, -0.08, -0.02, 0.01, 0.02, 0.01, 0.00, 0.00, 0.00, 0.00];
+export const CM0_T = [0.00, -0.03, -0.06, -0.09, -0.12, -0.14, -0.15, -0.13, -0.09, -0.05, -0.04, -0.08, -0.30, -0.38, -0.36, -0.20, 0.00];
 
 export const CONST = {
   g: 9.81,
@@ -65,7 +65,7 @@ export const CONST = {
   Izz: 320000,  // yaw (about down axis)
   Tmax: 290000,
   Tidle: 20000,
-  Cm_de: 0.62,  // elevator pitch effectiveness
+  Cm_de: 1.40,  // elevator pitch effectiveness
   Cl_da: 0.050, // aileron roll effectiveness
   Cn_dr: 0.055, // rudder yaw effectiveness
   Cm_q: -11,
@@ -78,7 +78,7 @@ export const CONST = {
   nozzleRate: 50 * Math.PI / 180, // rad/s
   tvcLever: 4.2,
   // Base rotational damping (N*m per rad/s) so high-AoA rotation can be arrested
-  damp: { x: 0.30e6, y: 0.45e6, z: 0.55e6 },
+  damp: { x: 0.30e6, y: 0.80e6, z: 0.55e6 },
 };
 
 export class FlightModel {
@@ -124,7 +124,7 @@ export class FlightModel {
     const Cm0 = table(A_DEG, CM0_T, absDeg);
 
     // Control effectiveness drops at high AoA (wings blanketed)
-    const eff = clamp((95 - absDeg) / 65, 0.35, 1);
+    const eff = clamp((95 - absDeg) / 65, 0.50, 1);
 
     const pitch = clamp(inp.pitch || 0, -1, 1);
     const roll = clamp(inp.roll || 0, -1, 1);
