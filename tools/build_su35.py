@@ -279,8 +279,8 @@ with open(os.path.join(OUT, "su35_camo.png"), "wb") as _f:
 # ---------------------------------------------------------------------------
 # Superellipse rings (cross sections)
 # ---------------------------------------------------------------------------
-def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None):
-    """Superellipse ring. w_bot narrows the lower half (belly tunnel)."""
+def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None, w_top=None):
+    """Superellipse ring. w_bot narrows the belly tunnel, w_top narrows the upper deck."""
     yc = (yt + yb) * 0.5
     ht = (yt - yb) * 0.5
     e = 2.0 / p
@@ -293,6 +293,9 @@ def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None):
         if w_bot is not None and y < yc:
             k = clamp((yc - y) / ht)
             x *= 1.0 - (1.0 - w_bot / w) * (k ** 1.5)
+        elif w_top is not None and y > yc:
+            k = clamp((y - yc) / ht)
+            x *= 1.0 - (1.0 - w_top / w) * (k ** 1.5)
         pts.append((x, y, z))
     return pts
 
@@ -302,28 +305,28 @@ def super_ring(z, w, yt, yb, seg, p=2.3, w_bot=None):
 # Numbers from the side/top 3-view: X = half width, YT/YB = top/bottom.
 # ---------------------------------------------------------------------------
 FUS = [
-    # z, half_width, y_top, y_bottom, belly_half_width (None = full ellipse)
-    (8.45, 0.640, 0.620, -0.660, None),   # radome base (matches the ogive ring)
-    (8.05, 0.665, 0.680, -0.690, None),
-    (7.35, 0.700, 0.690, -0.740, None),   # windshield front
-    (6.55, 0.760, 0.740, -0.820, None),
-    (5.60, 0.840, 0.760, -0.900, None),
-    (4.40, 0.950, 0.820, -0.940, 0.78),   # canopy rear / belly tunnel starts
-    (3.20, 1.080, 0.850, -0.860, 0.62),
-    (1.60, 1.230, 0.820, -0.740, 0.52),
-    (0.00, 1.330, 0.720, -0.720, 0.50),   # tunnel between the intakes
-    (-1.80, 1.380, 0.560, -0.740, 0.50),
-    (-3.60, 1.380, 0.420, -0.800, 0.60),
-    (-5.20, 1.230, 0.320, -0.680, 0.72),
-    (-6.60, 0.980, 0.240, -0.600, None),
-    (-7.60, 0.740, 0.160, -0.580, None),  # tail boom narrows between the nacelles
-    (-8.40, 0.560, 0.120, -0.550, None),
-    (-9.10, 0.410, 0.100, -0.540, None),
-    (-9.70, 0.385, 0.080, -0.520, None),
-    (-10.10, 0.335, 0.030, -0.480, None),
-    (-10.34, 0.255, -0.040, -0.420, None),
-    (-10.48, 0.155, -0.130, -0.340, None),
-    (-10.55, 0.060, -0.220, -0.290, None),
+    # z, half_width, y_top, y_bottom, belly_half_width, top_half_width (None = full)
+    (8.45, 0.640, 0.620, -0.660, None, None),   # radome base (matches the ogive ring)
+    (8.05, 0.665, 0.680, -0.690, None, None),
+    (7.35, 0.700, 0.690, -0.740, None, None),   # windshield front
+    (6.55, 0.760, 0.740, -0.820, None, None),
+    (5.60, 0.840, 0.760, -0.900, None, None),
+    (4.40, 0.950, 0.820, -0.940, 0.78, 0.60),   # canopy rear / belly tunnel starts
+    (3.20, 1.080, 0.850, -0.860, 0.62, 0.60),
+    (1.60, 1.230, 0.820, -0.740, 0.52, 0.60),
+    (0.00, 1.330, 0.720, -0.720, 0.50, 0.60),   # tunnel between the intakes
+    (-1.80, 1.380, 0.560, -0.740, 0.50, 0.58),
+    (-3.60, 1.380, 0.420, -0.800, 0.60, 0.56),
+    (-5.20, 1.230, 0.320, -0.680, 0.72, 0.52),
+    (-6.60, 0.980, 0.240, -0.600, None, None),
+    (-7.60, 0.700, 0.160, -0.580, None, None),  # tail boom narrows between the nacelles
+    (-8.40, 0.460, 0.120, -0.550, None, None),
+    (-9.10, 0.340, 0.090, -0.530, None, None),
+    (-9.70, 0.310, 0.050, -0.490, None, None),
+    (-10.10, 0.300, 0.000, -0.450, None, None),
+    (-10.34, 0.240, -0.060, -0.390, None, None),
+    (-10.48, 0.150, -0.150, -0.320, None, None),
+    (-10.55, 0.060, -0.220, -0.280, None, None),
 ]
 TAIL_TIP = (0.0, -0.255, -10.58)
 FUS_SEG = 24
@@ -418,7 +421,7 @@ def build_fuselage():
         tri("pitot", "metal_dark", prings[0][i], prings[0][j], pcen[0], (0, 0, 1))
 
     # Fuselage + tail boom.
-    rings = [super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb) for (z, w, yt, yb, wb) in FUS]
+    rings = [super_ring(z, w, yt, yb, FUS_SEG, w_bot=wb, w_top=wt) for (z, w, yt, yb, wb, wt) in FUS]
     for r in range(len(rings) - 1):
         ra, rb = rings[r], rings[r + 1]
         yc = 0.25 * (FUS[r][2] + FUS[r][3] + FUS[r + 1][2] + FUS[r + 1][3])
