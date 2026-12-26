@@ -192,7 +192,7 @@ def triangulate(poly):
 # Su-35). Tileable 512x512 PNG; each tile covers 8 x 8 meters in world space.
 # Faces are box-projected (top / side / front) so the blotches wrap cleanly.
 # ---------------------------------------------------------------------------
-TEX_SIZE = 512
+TEX_SIZE = 2048
 TEX_METERS = 8.0
 TEX_SCALE = 1.0 / TEX_METERS
 CAMO_LIGHT = (0.60, 0.71, 0.79)
@@ -304,7 +304,8 @@ def body_ring(z, ws, ys, yt, wt, yb, wb):
     """Rear-fuselage ring: flat-topped spine (half width wt at yt), sloped sides
     down to a shoulder (ws, ys) at wing-top level, then down and in to the belly
     tunnel (half width wb at yb). Same point count and order as super_ring(32)."""
-    SL, TP, LOW = 5, 4, 5
+    f = FUS_SEG / 32.0
+    SL, TP, LOW = int(round(5 * f)), int(round(4 * f)), int(round(5 * f))
     crown = min(0.06, 0.30 * max(0.0, yt - ys))
     ytk = yt - crown
     d = ytk - ys
@@ -368,7 +369,7 @@ FUS = [
     (-10.55, 0.060, None, -0.220, None, -0.280, None, False),
 ]
 TAIL_TIP = (0.0, -0.255, -10.58)
-FUS_SEG = 32
+FUS_SEG = 48
 
 # Radome: circular tangent ogive. Length 2.5 m, base radius 0.64 m, sharp tip.
 RAD_BASE_Z, RAD_TIP_Z, RAD_R = 8.45, 10.95, 0.640
@@ -498,7 +499,7 @@ CANOPY = [
     (4.50, 0.400, 1.030, 0.680),
     (4.20, 0.220, 0.880, 0.700),
 ]
-CAN_SEG = 16
+CAN_SEG = 32
 
 
 def canopy_sec(z):
@@ -589,7 +590,7 @@ def loft_box_z(part, mat, secs, front_mat=None, back_mat=None):
     quad(part, back_mat or mat, rings[-1][0], rings[-1][1], rings[-1][2], rings[-1][3], (0, 0, -1))
 
 
-def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0):
+def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, top_depth=0, bot_depth=0):
     poly = ccw(poly_xz)
     n = len(poly)
     top, bot = [], []
@@ -601,7 +602,8 @@ def prism_xz(part, poly_xz, base_y, thick_fn, top_mat_fn, bot_mat, edge_mat_fn, 
     for (ia, ib, ic) in triangulate(poly):
         a, b, c = poly[ia], poly[ib], poly[ic]
         tri_sub(part, top_mat_fn, top[ia], top[ib], top[ic], (0, 1, 0), depth=top_depth)
-        tri(part, bot_mat, bot[ia], bot[ib], bot[ic], (0, -1, 0))
+        _bf = bot_mat if callable(bot_mat) else (lambda c, m=bot_mat: m)
+        tri_sub(part, _bf, bot[ia], bot[ib], bot[ic], (0, -1, 0), depth=bot_depth)
     for i in range(n):
         j = (i + 1) % n
         p1, p2 = poly[i], poly[j]
@@ -640,7 +642,7 @@ def build_wing():
             return "belly"
         return "camo"
 
-    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=1)
+    prism_xz("wing_r", WING_POLY, lambda x, z: -0.20, wing_thick, top_mat, "belly", edge_mat, top_depth=2, bot_depth=1)
     mirror_x("wing_r")
 
 
@@ -735,8 +737,8 @@ def build_vtail():
     for (ia, ib, ic) in triangulate(polyc):
         a, b, c = polyc[ia], polyc[ib], polyc[ic]
         cen = centroid((a[0], a[1], 0), (b[0], b[1], 0), (c[0], c[1], 0))  # (z, y, 0)
-        tri(part, "camo", outer[ia], outer[ib], outer[ic], (1, 0.12, 0))
-        tri(part, "camo", inner[ia], inner[ib], inner[ic], (-1, -0.12, 0))
+        tri_sub(part, lambda c: "camo", outer[ia], outer[ib], outer[ic], (1, 0.12, 0), depth=2)
+        tri_sub(part, lambda c: "camo", inner[ia], inner[ib], inner[ic], (-1, -0.12, 0), depth=2)
     for i in range(n):
         j = (i + 1) % n
         p1, p2 = polyc[i], polyc[j]
@@ -786,7 +788,7 @@ def build_stab():
 
     prism_xz("stab_r", STAB_POLY, base_y, thick,
              lambda c: camo_mat((c[0], -0.4, c[2])), "belly",
-             lambda p1, p2: "camo", top_depth=0)
+             lambda p1, p2: "camo", top_depth=1, bot_depth=0)
     mirror_x("stab_r")
 
 
@@ -833,7 +835,7 @@ def build_engines():
     part = "engine_r"
     cx = 1.27
 
-    def ring_lathe(part, prof, mats_fn, seg=16):
+    def ring_lathe(part, prof, mats_fn, seg=24):
         """prof: list of (z, rx, ry, cy)"""
         rings = []
         for (z, rx, ry, cy) in prof:
@@ -865,16 +867,16 @@ def build_engines():
 
     lathe_z(part, cx, -0.50,
             [(-7.55, 0.585), (-7.75, 0.625), (-8.35, 0.60), (-8.75, 0.56), (-9.00, 0.525)],
-            noz_mat, seg=18, ripple=0.018)
+            noz_mat, seg=24, ripple=0.018)
     # nozzle interior (bright-metal ring then dark chamber)
     lathe_z(part, cx, -0.50, [(-9.00, 0.495), (-8.55, 0.47)],
-            lambda cen, want: "metal_dark", seg=18, inward=True)
+            lambda cen, want: "metal_dark", seg=24, inward=True)
     lathe_z(part, cx, -0.50, [(-8.55, 0.47), (-8.15, 0.32), (-7.90, 0.07)],
-            lambda cen, want: "black", seg=18, inward=True)
-    for i in range(18):
-        j = (i + 1) % 18
-        t0 = 2 * math.pi * i / 18
-        t1 = 2 * math.pi * j / 18
+            lambda cen, want: "black", seg=24, inward=True)
+    for i in range(24):
+        j = (i + 1) % 24
+        t0 = 2 * math.pi * i / 24
+        t1 = 2 * math.pi * j / 24
         tri(part, "black",
             (cx + 0.07 * math.cos(t0), -0.50 + 0.07 * math.sin(t0), -7.90),
             (cx + 0.07 * math.cos(t1), -0.50 + 0.07 * math.sin(t1), -7.90),
@@ -973,20 +975,158 @@ def build_antennas():
 
 
 # ---------------------------------------------------------------------------
+# Panel-line helper: a thin raised strip between two 3D points
+# ---------------------------------------------------------------------------
+def panel_strip(part, p0, p1, w=0.012, h=0.006, mat="metal_dark"):
+    ax, ay, az = p0
+    bx, by, bz = p1
+    dx, dy, dz = bx - ax, by - ay, bz - az
+    L = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if L < 1e-6:
+        return
+    # perpendicular in XZ plane
+    px, pz = -dz, dx
+    pl = math.sqrt(px * px + pz * pz) or 1.0
+    px, pz = px / pl, pz / pl
+    # strip corners
+    a = (ax + px * w * 0.5, ay + h, az + pz * w * 0.5)
+    b = (ax - px * w * 0.5, ay + h, az - pz * w * 0.5)
+    c = (bx - px * w * 0.5, by + h, bz - pz * w * 0.5)
+    d = (bx + px * w * 0.5, by + h, bz + pz * w * 0.5)
+    quad(part, mat, a, b, c, d, (0, 1, 0))
+    a2 = (ax + px * w * 0.5, ay, az + pz * w * 0.5)
+    b2 = (ax - px * w * 0.5, ay, az - pz * w * 0.5)
+    c2 = (bx - px * w * 0.5, by, bz - pz * w * 0.5)
+    d2 = (bx + px * w * 0.5, by, bz + pz * w * 0.5)
+    quad(part, mat, a2, b2, c2, d2, (0, -1, 0))
+
+
+# ---------------------------------------------------------------------------
+# Landing gear (open): nose + two main, struts, wheels, doors
+# ---------------------------------------------------------------------------
+def build_landing_gear():
+    # nose gear
+    part = "gear_nose"
+    sx, sy, sz = 0.0, -0.95, 6.6
+    # strut
+    prof = [(sz, 0.06), (sz, 0.06)]
+    # vertical cylinder from belly to wheel
+    for i in range(12):
+        t0 = 2 * math.pi * i / 12
+        t1 = 2 * math.pi * (i + 1) / 12
+        x0, z0 = 0.06 * math.cos(t0), 0.06 * math.sin(t0)
+        x1, z1 = 0.06 * math.cos(t1), 0.06 * math.sin(t1)
+        a = (x0, -0.30, sz + z0)
+        b = (x1, -0.30, sz + z1)
+        c = (x1, -0.95, sz + z1)
+        d = (x0, -0.95, sz + z0)
+        quad(part, "metal", a, b, c, d, (x0, 0, z0))
+    # wheel (torus approximated as lathe)
+    lathe_z(part, 0.0, -1.0, [(sz - 0.12, 0.16), (sz, 0.20), (sz + 0.12, 0.16)],
+            lambda c, w: "black", seg=12, cap_front="black", cap_back="black")
+    # door panels
+    for s in (-1, 1):
+        quad(part, "belly",
+             (s * 0.05, -0.30, sz + 0.40), (s * 0.05, -0.30, sz - 0.40),
+             (s * 0.05, -0.85, sz - 0.40), (s * 0.05, -0.85, sz + 0.40), (s, 0, 0))
+
+    # main gears
+    for side in (-1, 1):
+        part = "gear_main_r" if side > 0 else "gear_main_l"
+        gx = side * 1.35
+        gz = -1.6
+        # strut
+        for i in range(12):
+            t0 = 2 * math.pi * i / 12
+            t1 = 2 * math.pi * (i + 1) / 12
+            r = 0.07
+            x0, z0 = r * math.cos(t0), r * math.sin(t0)
+            x1, z1 = r * math.cos(t1), r * math.sin(t1)
+            a = (gx + x0, -0.35, gz + z0)
+            b = (gx + x1, -0.35, gz + z1)
+            c = (gx + x1, -1.10, gz + z1)
+            d = (gx + x0, -1.10, gz + z0)
+            quad(part, "metal", a, b, c, d, (x0, 0, z0))
+        # wheel
+        lathe_z(part, gx, -1.18, [(gz - 0.14, 0.22), (gz, 0.26), (gz + 0.14, 0.22)],
+                lambda c, w: "black", seg=14, cap_front="black", cap_back="black")
+        # door
+        quad(part, "belly",
+             (gx - side * 0.05, -0.30, gz + 0.55), (gx - side * 0.05, -0.30, gz - 0.55),
+             (gx - side * 0.05, -1.05, gz - 0.55), (gx - side * 0.05, -1.05, gz + 0.55), (-side, 0, 0))
+
+
+# ---------------------------------------------------------------------------
+# Canopy frame rails (side rails + center hoop)
+# ---------------------------------------------------------------------------
+def build_canopy_rails():
+    for z in (6.9, 6.0, 5.1, 4.6):
+        w, yt, yb = canopy_sec(z)
+        for s in (-1, 1):
+            x = s * (w + 0.015)
+            a = (x, yt + 0.012, z + 0.06)
+            b = (x, yt + 0.012, z - 0.06)
+            c = (x, yt - 0.02, z - 0.06)
+            d = (x, yt - 0.02, z + 0.06)
+            quad("canopy_frame", "camo", a, b, c, d, (s, 0, 0))
+
+
+# ---------------------------------------------------------------------------
+# Intake duct interior (dark box behind opening)
+# ---------------------------------------------------------------------------
+def build_intake_duct():
+    part = "duct_r"
+    # inner duct as dark volume
+    it = (0.55, -0.30, 1.6)
+    ot = (1.35, -0.40, 1.6)
+    ib = (0.55, -1.00, 1.6)
+    ob = (1.35, -1.00, 1.6)
+    itb = (0.70, -0.25, -3.0)
+    otb = (1.45, -0.35, -3.0)
+    ibb = (0.72, -0.95, -3.0)
+    obb = (1.45, -0.95, -3.0)
+    quad(part, "black", it, ot, otb, itb, (0, 1, 0))
+    quad(part, "black", ib, ob, obb, ibb, (0, -1, 0))
+    quad(part, "black", it, ib, ibb, itb, (-1, 0, 0))
+    quad(part, "black", ot, ob, obb, otb, (1, 0, 0))
+
+
+# ---------------------------------------------------------------------------
+# Panel lines on fuselage and wings
+# ---------------------------------------------------------------------------
+def build_panel_lines():
+    for z in (7.0, 5.6, 4.6, 3.0, 0.0, -2.0, -4.0, -6.0, -8.0):
+        w, yt, yb = fus_section(z) if z < 8.45 else (0.64, 0.62, -0.66)
+        for s in (-1, 1):
+            panel_strip("panel_fus", (s * 0.05, yt + 0.005, z), (s * 0.05, yt + 0.005, z + 0.01), 0.02, 0.004)
+    for xc in (2.5, 3.5, 4.5, 5.5, 6.5):
+        zte = -4.98 - (xc - 2.33) * (1.22 / (7.30 - 2.33))
+        panel_strip("panel_wing_r", (xc, 0.0, 0.0), (xc, 0.0, zte), 0.015, 0.003)
+    panel_strip("panel_vt_r", (1.35, 1.8, -5.5), (1.35, 1.8, -6.8), 0.015, 0.003)
+
+
+# ---------------------------------------------------------------------------
 # Build everything
 # ---------------------------------------------------------------------------
 build_fuselage()
 build_canopy()
+build_canopy_rails()
 build_wing()
 build_vtail()
 build_stab()
 build_engines()
 build_intakes()
+build_intake_duct()
+mirror_x("duct_r")
 build_tip_missiles()
 build_antennas()
 build_underwing()
 build_under_antennas()
 build_tail_boxes()
+build_landing_gear()
+build_panel_lines()
+mirror_x("panel_wing_r")
+mirror_x("panel_vt_r")
 
 # ---------------------------------------------------------------------------
 # Stats

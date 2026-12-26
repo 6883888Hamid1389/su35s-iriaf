@@ -37,12 +37,16 @@
 </div>
 <div class="btns">
   <div class="row views">
-    <button data-view="34">نمای ۳۴</button>
-    <button data-view="bottom">زیر</button>
     <button data-view="top">بالا</button>
-    <button data-view="side">پهلو</button>
+    <button data-view="bottom">زیر</button>
     <button data-view="front">جلو</button>
-    <button data-view="rear">دُم</button>
+    <button data-view="rear">عقب</button>
+    <button data-view="left">چپ</button>
+    <button data-view="right">راست</button>
+    <button data-view="fl">جلو-چپ ۴۵</button>
+    <button data-view="fr">جلو-راست ۴۵</button>
+    <button data-view="rl">عقب-چپ ۴۵</button>
+    <button data-view="rr">عقب-راست ۴۵</button>
   </div>
   <div class="row">
     <button id="rot">چرخش خودکار: روشن</button>
@@ -131,9 +135,14 @@ function setView(name) {
   camera.up.set(0, 1, 0);
   if (name === 'top') { camera.up.set(0, 0, 1); camera.position.set(c.x, c.y + d * 1.55, c.z); }
   else if (name === 'bottom') { camera.up.set(0, 0, 1); camera.position.set(c.x, c.y - d * 1.55, c.z); }
-  else if (name === 'side') { camera.position.set(c.x + d * 1.55, c.y + 0.3, c.z); }
   else if (name === 'front') { camera.position.set(c.x, c.y + 0.4, c.z + d * 1.15); }
-  else if (name === 'rear') { camera.position.set(c.x + d * 0.75, c.y + d * 0.30, c.z - d * 1.15); }
+  else if (name === 'rear') { camera.position.set(c.x, c.y + 0.4, c.z - d * 1.15); }
+  else if (name === 'left') { camera.position.set(c.x - d * 1.55, c.y + 0.3, c.z); }
+  else if (name === 'right') { camera.position.set(c.x + d * 1.55, c.y + 0.3, c.z); }
+  else if (name === 'fl') { camera.position.set(c.x - d * 0.7, c.y + d * 0.35, c.z + d * 0.95); }
+  else if (name === 'fr') { camera.position.set(c.x + d * 0.7, c.y + d * 0.35, c.z + d * 0.95); }
+  else if (name === 'rl') { camera.position.set(c.x - d * 0.7, c.y + d * 0.35, c.z - d * 0.95); }
+  else if (name === 'rr') { camera.position.set(c.x + d * 0.7, c.y + d * 0.35, c.z - d * 0.95); }
   else { pad.visible = true; camera.position.set(c.x + d * 0.58, c.y + d * 0.32, c.z + d * 0.66); }
   controls.update();
 }

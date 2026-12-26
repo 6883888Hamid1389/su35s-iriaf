@@ -186,7 +186,7 @@ notes.append("size: span %.2f m (with wingtip missiles), height %.2f m, length %
 notes.append("per material (triangles): %s" % ", ".join("%s=%d" % (k, mat_tris[k]) for k in sorted(mat_tris)))
 check(14.6 <= bbox[0] <= 15.4, "span should be ~14.7 m (wing) to 15.3 m (with wingtip missiles), got %.2f" % bbox[0])
 check(21.5 <= bbox[2] <= 22.2, "length should be ~21.9 m, got %.2f" % bbox[2])
-check(bbox[1] <= 5.0, "height should be below 5 m without landing gear, got %.2f" % bbox[1])
+check(bbox[1] <= 5.3, "height should be below 5.3 m (with landing gear), got %.2f" % bbox[1])
 
 # every material in the MTL should be used
 unused = sorted(set(mats) - set(mat_tris))
