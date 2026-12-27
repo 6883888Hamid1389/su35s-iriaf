@@ -114,6 +114,7 @@
   جنگنده دماغه‌اش را به سمت دایره می‌چرخاند؛ حلقهٔ سرخ به سمت دایره می‌آید و وقتی رسید ناپدید می‌شود.<br>
   مرکز = پرواز مستقیم؛ هرچه دایره از مرکز دورتر باشد چرخش تندتر است. دایره را رها کن، سر جایش می‌ماند.<br>
   برای گردش پیوسته، دایره را تا لبهٔ صفحه بکش؛ دوربین آرام پشت جنگنده می‌چرخد.<br>
+  دوربین در اوج، شیرجه، عمودی و لوپ هم کامل پشت جنگنده می‌ماند.<br>
   دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
@@ -583,17 +584,40 @@ function updatePlaneTransform() {
 // --- Camera + steering target (War Thunder Mobile cursor style) ---
 // The view looks along the flight path, so the aircraft sits in the lower part of the
 // screen.  The camera follows the flight path with a short lag (it is not rigidly locked
-// and it does not follow the circle directly) and keeps the horizon level.  The aim
-// direction is the camera ray through the circle: the fighter turns its nose toward the
-// point under the circle the best way it can.  While the circle is off-centre the fighter
-// turns, the view follows, so the circle stays off-centre and the turn continues until
-// the circle is dragged back to the centre.
+// and it does not follow the circle directly).  In normal flight and in banked turns the
+// horizon stays level.  The camera can point in any direction (climb, dive, loop, inverted),
+// so there is no pitch limit: near the vertical the horizon reference is undefined, so the
+// camera up switches smoothly to the carried up vector (parallel transport), which keeps
+// the roll continuous through vertical climbs, dives and loops; once the view is back
+// away from the vertical, the camera rolls smoothly back to a level horizon.
+// The aim direction is the camera ray through the circle: the fighter turns its nose
+// toward the point under the circle the best way it can.  While the circle is off-centre
+// the fighter turns, the view follows, so the circle stays off-centre and the turn
+// continues until the circle is dragged back to the centre.
 const CAM_BACK = 32, CAM_UP = 8.0;
 const CAM_FOLLOW_TAU = 0.45;        // s, first-order lag of the view behind the flight path
+const CAM_ROLL_TAU = 0.35;          // s, horizon re-levelling time after vertical flight
+const CAM_ROLL_RATE = 1.6;          // rad/s, maximum horizon re-levelling roll rate
+const CAM_VERT = [0.90, 0.985];     // |look.y| (pitch ~64°..80°) where level horizon fades out
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const camLook = new THREE.Vector3(0, 0, 1); // camera look direction (Three world)
-const camUp = new THREE.Vector3(0, 1, 0);   // camera up (horizon level)
+const camUp = new THREE.Vector3(0, 1, 0);   // camera up (perpendicular to camLook)
 const _vDir = new THREE.Vector3(), _lookPt = new THREE.Vector3(), _aimDir = new THREE.Vector3();
+const _axis = new THREE.Vector3(), _qDamp = new THREE.Quaternion(), _carryUp = new THREE.Vector3(), _hzUp = new THREE.Vector3();
+function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+// Rotate unit vector `cur` toward `target` by fraction k of the angle between them.
+function dampDir(cur, target, k) {
+  const ang = Math.acos(clamp(cur.dot(target), -1, 1));
+  if (ang < 1e-6) return;
+  _axis.crossVectors(cur, target);
+  if (_axis.lengthSq() < 1e-10) {
+    _axis.set(1, 0, 0).cross(cur);
+    if (_axis.lengthSq() < 1e-6) _axis.set(0, 0, 1).cross(cur);
+  }
+  _axis.normalize();
+  _qDamp.setFromAxisAngle(_axis, ang * k);
+  cur.applyQuaternion(_qDamp).normalize();
+}
 
 // Screen position of the circle that actually steers: the dragged circle, or the matching
 // position drawn while steering with keyboard / dpad.
@@ -618,12 +642,42 @@ function updateCamera(dt) {
   // Flight-path direction (fall back to the nose at very low speed).
   const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
   if (V > 25) toThree(model.vel, _vDir).normalize(); else _vDir.copy(vFwd).normalize();
-  if (!camInit) { camLook.copy(_vDir); camInit = true; }
-  const k = 1 - Math.exp(-dt / CAM_FOLLOW_TAU);
-  camLook.lerp(_vDir, k).normalize();
-  camUp.copy(WORLD_UP).addScaledVector(camLook, -camLook.dot(WORLD_UP));
-  if (camUp.lengthSq() < 1e-6) camUp.set(0, 1, 0);
-  camUp.normalize();
+  if (!camInit) {
+    camLook.copy(_vDir);
+    camUp.copy(WORLD_UP).addScaledVector(camLook, -camLook.y);
+    if (camUp.lengthSq() < 1e-6) camUp.copy(vUp);
+    camUp.normalize();
+    camInit = true;
+  }
+  dampDir(camLook, _vDir, 1 - Math.exp(-dt / CAM_FOLLOW_TAU));
+
+  // Carried up: the old camera up carried along with the look rotation (parallel
+  // transport). It is defined for every look direction, including straight up/down.
+  _carryUp.copy(camUp).addScaledVector(camLook, -camUp.dot(camLook));
+  if (_carryUp.lengthSq() < 1e-8) {
+    _carryUp.copy(vUp).addScaledVector(camLook, -vUp.dot(camLook));
+    if (_carryUp.lengthSq() < 1e-8) _carryUp.set(1, 0, 0).addScaledVector(camLook, -camLook.x);
+  }
+  _carryUp.normalize();
+
+  // Horizon level again when the view is away from the vertical: roll the carried up
+  // toward the projected world up around the look axis (shortest way, damped).
+  const vert = smoothstep(CAM_VERT[0], CAM_VERT[1], Math.abs(camLook.y));
+  if (vert < 1) {
+    _hzUp.copy(WORLD_UP).addScaledVector(camLook, -camLook.y);
+    if (_hzUp.lengthSq() > 1e-8) {
+      _hzUp.normalize();
+      // signed angle from carried up to horizon up around camLook
+      const err = Math.atan2(_axis.crossVectors(_carryUp, _hzUp).dot(camLook), _carryUp.dot(_hzUp));
+      const rollLim = CAM_ROLL_RATE * dt * (1 - vert);
+      const rollStep = clamp(err * (1 - Math.exp(-dt / CAM_ROLL_TAU)) * (1 - vert), -rollLim, rollLim);
+      _qDamp.setFromAxisAngle(camLook, rollStep);
+      _carryUp.applyQuaternion(_qDamp);
+      _carryUp.addScaledVector(camLook, -_carryUp.dot(camLook)).normalize();
+    }
+  }
+  camUp.copy(_carryUp);
+
   // Camera sits behind along camLook, slightly above along camUp, and looks ahead.
   camPos.copy(vPos).addScaledVector(camLook, -CAM_BACK).addScaledVector(camUp, CAM_UP);
   camera.position.copy(camPos);
