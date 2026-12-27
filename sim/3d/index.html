@@ -59,11 +59,17 @@
     position: fixed; left: 0; top: 0; width: 58px; height: 58px; margin: -29px 0 0 -29px;
     border-radius: 50%; border: 2px solid rgba(125,232,255,.95); pointer-events: none;
     box-shadow: 0 0 14px rgba(80,200,255,.45), inset 0 0 10px rgba(80,200,255,.22);
-    will-change: transform; box-sizing: border-box; display: none;
+    will-change: transform; box-sizing: border-box; display: block;
   }
   #stick::before {
     content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
     margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(125,232,255,.95);
+  }
+  #nosering {
+    position: fixed; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border-radius: 50%; border: 2px solid rgba(255,95,95,.92); box-sizing: border-box;
+    pointer-events: none; will-change: transform; display: none;
+    box-shadow: 0 0 8px rgba(255,70,70,.35);
   }
   #perf {
     position: fixed; left: 6px; top: 44%; transform: translateY(-50%);
@@ -81,6 +87,7 @@
 <body>
 <canvas id="cv"></canvas>
 <div id="loading">در حال بارگذاری سوخو ۳۵…</div>
+<div id="nosering"></div>
 <div id="stick"></div>
 <div id="perf">
   <div>FPS <b id="perfFps">—</b></div>
@@ -103,9 +110,10 @@
 </div>
 
 <div id="hint">
-  دایره را با انگشت روی صفحه بکش:<br>
-  هر جا دایره برود جنگنده همان مسیر را دنبال می‌کند؛ مرکز = مستقیم، لبهٔ صفحه = بیشترین چرخش.<br>
-  در لبهٔ صفحه دوربین آرام در همان مسیر می‌چرخد؛ رها کردن = ادامهٔ مسیر فعلی.<br>
+  دایره در وسط صفحه است و با کشیدن انگشت جابه‌جا می‌شود؛ یک ضربهٔ ساده آن را تکان نمی‌دهد.<br>
+  جنگنده دماغه‌اش را به سمت دایره می‌چرخاند؛ حلقهٔ سرخ به سمت دایره می‌آید و وقتی رسید ناپدید می‌شود.<br>
+  مرکز = پرواز مستقیم؛ هرچه دایره از مرکز دورتر باشد چرخش تندتر است. دایره را رها کن، سر جایش می‌ماند.<br>
+  برای گردش پیوسته، دایره را تا لبهٔ صفحه بکش؛ دوربین آرام پشت جنگنده می‌چرخد.<br>
   دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
@@ -294,18 +302,24 @@ const model = new FlightModel();
 const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
-// --- Controls ---
-// The touch circle is a movable pointer, not a fixed centre stick. Touch anywhere on
-// the canvas: the circle appears under the finger and follows it. The circle position
-// relative to the screen centre gives the steering direction (centre = straight, screen
-// edge = full). Holding the circle at the edge keeps the view turning along that path.
-// The fighter chases the circle direction; the camera follows it slowly.
+// --- Controls (War Thunder Mobile cursor style) ---
+// The circle is a cursor, not a fixed centre stick and not a follow-the-finger pad:
+//  * it starts at the screen centre and stays where it is when the finger lifts;
+//  * a tap (finger down and up without moving) does not move it;
+//  * only dragging moves it: the circle moves by the same distance the finger drags;
+//  * the circle position relative to the screen centre is the aim offset (centre =
+//    straight flight, edge = full turn).  The fighter turns its nose toward the
+//    circle the best way it can.  The circle stays put after release, so the fighter
+//    keeps flying toward it until the circle is dragged back to the centre.
 const input = {
   touch: { active: false, id: null, x: 0, y: 0 },
   dp: { up: false, down: false, left: false, right: false },
   throttle: 0.7, tvc: false, mode: 'instructor',
 };
 const steer = { sx: 0, sy: 0 };
+const STICK_PAD = 30;
+const stick = { x: 0, y: 0 };   // circle position in screen pixels (persists)
+function centerStick() { stick.x = window.innerWidth / 2; stick.y = window.innerHeight / 2; }
 const MODE_ORDER = ['sim', 'realistic', 'instructor'];
 const MODE_BTN = { sim: 'حالت: شبیه‌ساز', realistic: 'حالت: واقع‌گرایانه', instructor: 'حالت: مربی' };
 const MODE_HUD = { sim: 'شبیه‌ساز (مانور آزاد)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
@@ -315,20 +329,24 @@ function cycleMode() {
   refreshMode();
 }
 function clampScreen(x, y) {
-  const r = 30;
+  const r = STICK_PAD;
   return [clamp(x, r, Math.max(r, window.innerWidth - r)), clamp(y, r, Math.max(r, window.innerHeight - r))];
 }
 cv.addEventListener('pointerdown', (e) => {
   if (input.touch.active) return;
+  // Finger down only records where the drag starts. The circle does NOT jump here
+  // (so a single tap leaves the circle untouched).
   input.touch.active = true; input.touch.id = e.pointerId;
-  const p = clampScreen(e.clientX, e.clientY);
-  input.touch.x = p[0]; input.touch.y = p[1];
+  input.touch.x = e.clientX; input.touch.y = e.clientY;
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', (e) => {
   if (!input.touch.active || e.pointerId !== input.touch.id) return;
-  const p = clampScreen(e.clientX, e.clientY);
-  input.touch.x = p[0]; input.touch.y = p[1];
+  // Drag: the circle moves by the finger's travel since the last event.
+  const dx = e.clientX - input.touch.x, dy = e.clientY - input.touch.y;
+  input.touch.x = e.clientX; input.touch.y = e.clientY;
+  const p = clampScreen(stick.x + dx, stick.y + dy);
+  stick.x = p[0]; stick.y = p[1];
 });
 function endTouch(e) {
   if (e && input.touch.active && e.pointerId !== undefined && e.pointerId !== input.touch.id) return;
@@ -373,7 +391,7 @@ let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
   if (cobraActive) endCobra();
   model.reset(); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false;
-  stickEl.style.display = 'none';
+  centerStick();
   setThrottleUI(0.7);
 };
 
@@ -431,15 +449,16 @@ function startCobra() {
 document.getElementById('cobraBtn').onclick = startCobra;
 
 // Steering vector in screen space: sx = +right, sy = +up, in [-1, 1].
-// Comes from the touch circle position vs screen centre, or from dpad/keyboard.
+// Comes from the circle position vs screen centre (always, also after release),
+// plus dpad/keyboard added on top.
 function screenSteer() {
   let sx = 0, sy = 0;
-  if (input.touch.active) {
-    // Edge of the screen (inside the 30 px circle margin) = full deflection.
-    const pad = 30;
+  {
+    // Edge of the screen (inside the circle margin) = full deflection.
+    const pad = STICK_PAD;
     const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-    sx += (input.touch.x - cx) / Math.max(cx - pad, 1);
-    sy += -(input.touch.y - cy) / Math.max(cy - pad, 1);
+    sx += (stick.x - cx) / Math.max(cx - pad, 1);
+    sy += -(stick.y - cy) / Math.max(cy - pad, 1);
   }
   if (input.dp.right) sx += 1;
   if (input.dp.left) sx -= 1;
@@ -450,9 +469,9 @@ function screenSteer() {
   if (keys['ArrowUp']) sy += 1;
   if (keys['ArrowDown']) sy -= 1;
   sx = clamp(sx, -1, 1); sy = clamp(sy, -1, 1);
-  // Small dead zone so a finger held near the screen centre flies straight.
-  if (Math.abs(sx) < 0.06) sx = 0;
-  if (Math.abs(sy) < 0.06) sy = 0;
+  // Small dead zone so a circle left near the screen centre flies straight.
+  if (Math.abs(sx) < 0.05) sx = 0;
+  if (Math.abs(sy) < 0.05) sy = 0;
   return { sx, sy };
 }
 
@@ -561,56 +580,89 @@ function updatePlaneTransform() {
   planeGroup.position.copy(vPos);
 }
 
-// --- Camera + steering target ---
-// The camera is NOT locked to the aircraft attitude. Its look direction follows the
-// touch circle's direction at a low angular rate, so the scene moves along the circle's
-// path and the fighter can turn across the view.
+// --- Camera + steering target (War Thunder Mobile cursor style) ---
+// The view looks along the flight path, so the aircraft sits in the lower part of the
+// screen.  The camera follows the flight path with a short lag (it is not rigidly locked
+// and it does not follow the circle directly) and keeps the horizon level.  The aim
+// direction is the camera ray through the circle: the fighter turns its nose toward the
+// point under the circle the best way it can.  While the circle is off-centre the fighter
+// turns, the view follows, so the circle stays off-centre and the turn continues until
+// the circle is dragged back to the centre.
 const CAM_BACK = 32, CAM_UP = 8.0;
-const CAM_YAW_RATE = 0.14;          // rad/s at full deflection (~8 deg/s), slow camera pan
-const CAM_PITCH_RATE = 0.26;        // rad/s at full deflection (~15 deg/s)
-const STEER_YAW_MAX = 38 * DEG;     // circle at screen edge -> target yaw offset
-const STEER_PITCH_MAX = 32 * DEG;   // circle at screen edge -> target pitch offset
+const CAM_FOLLOW_TAU = 0.45;        // s, first-order lag of the view behind the flight path
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const camLook = new THREE.Vector3(0, 0, 1); // camera look direction (Three world)
-const camUp = new THREE.Vector3(0, 1, 0);   // camera up / lift direction in view
-const _tRight = new THREE.Vector3(), _tDir = new THREE.Vector3();
-const _qRot = new THREE.Quaternion();
+const camUp = new THREE.Vector3(0, 1, 0);   // camera up (horizon level)
+const _vDir = new THREE.Vector3(), _lookPt = new THREE.Vector3(), _aimDir = new THREE.Vector3();
 
-// Circle steering vector -> target direction in Three coords (offset from camera frame).
-function computeTargetDir(s) {
-  if (!camInit) {
-    camLook.set(0, 0, 1); camUp.set(0, 1, 0);
-    camInit = true;
+// Screen position of the circle that actually steers: the dragged circle, or the matching
+// position drawn while steering with keyboard / dpad.
+function aimPixel(s) {
+  const deflected = s.sx !== 0 || s.sy !== 0;
+  if (!input.touch.active && deflected) {
+    return [window.innerWidth / 2 + s.sx * (window.innerWidth / 2 - STICK_PAD),
+            window.innerHeight / 2 - s.sy * (window.innerHeight / 2 - STICK_PAD)];
   }
-  _tRight.crossVectors(camLook, camUp).normalize(); // screen right
-  _qRot.setFromAxisAngle(camUp, -s.sx * STEER_YAW_MAX); // +sx = steer to screen right
-  _tDir.copy(camLook).applyQuaternion(_qRot);
-  _qRot.setFromAxisAngle(_tRight, s.sy * STEER_PITCH_MAX); // +sy = steer up
-  _tDir.applyQuaternion(_qRot).normalize();
-  return _tDir;
+  return [stick.x, stick.y];
 }
 
-function updateCamera(dt, s) {
-  // Slow camera pan: steering deflection sets the angular rate (rad/s). The camera
-  // keeps turning in the circle's direction while the circle is held off-centre and
-  // stops when the circle returns to the centre / the finger is released.
-  const yawStep = -s.sx * CAM_YAW_RATE * dt;
-  const pitchStep = s.sy * CAM_PITCH_RATE * dt;
-  if (Math.abs(yawStep) > 1e-7) {
-    _qRot.setFromAxisAngle(camUp, yawStep);
-    camLook.applyQuaternion(_qRot);
-  }
-  if (Math.abs(pitchStep) > 1e-7) {
-    _tRight.crossVectors(camLook, camUp).normalize();
-    _qRot.setFromAxisAngle(_tRight, pitchStep);
-    camLook.applyQuaternion(_qRot).normalize();
-    camUp.applyQuaternion(_qRot);
-    camUp.addScaledVector(camLook, -camUp.dot(camLook)).normalize();
-  }
-  // Camera sits behind along camLook, slightly above along camUp.
+// Aim direction in Three coords: the camera ray through the circle (screen centre = ahead).
+function computeTargetDir(s) {
+  const p = aimPixel(s);
+  const w = window.innerWidth, h = window.innerHeight;
+  _aimDir.set((p[0] / w) * 2 - 1, -((p[1] / h) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
+  return _aimDir;
+}
+
+function updateCamera(dt) {
+  // Flight-path direction (fall back to the nose at very low speed).
+  const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+  if (V > 25) toThree(model.vel, _vDir).normalize(); else _vDir.copy(vFwd).normalize();
+  if (!camInit) { camLook.copy(_vDir); camInit = true; }
+  const k = 1 - Math.exp(-dt / CAM_FOLLOW_TAU);
+  camLook.lerp(_vDir, k).normalize();
+  camUp.copy(WORLD_UP).addScaledVector(camLook, -camLook.dot(WORLD_UP));
+  if (camUp.lengthSq() < 1e-6) camUp.set(0, 1, 0);
+  camUp.normalize();
+  // Camera sits behind along camLook, slightly above along camUp, and looks ahead.
   camPos.copy(vPos).addScaledVector(camLook, -CAM_BACK).addScaledVector(camUp, CAM_UP);
   camera.position.copy(camPos);
   camera.up.copy(camUp);
-  camera.lookAt(vPos);
+  camera.lookAt(_lookPt.copy(camPos).add(camLook));
+  camera.updateMatrixWorld();
+}
+
+// --- Red ring: the direction the fighter is flying right now, projected on the screen ---
+// Like War Thunder Mobile: the red ring chases the circle and disappears when it reaches it.
+const noseEl = document.getElementById('nosering');
+const nose = { x: 0, y: 0, visible: false };
+const _nosePt = new THREE.Vector3(), _noseDir = new THREE.Vector3(), _camFwd = new THREE.Vector3(), _noseFwd = new THREE.Vector3();
+const _camRight = new THREE.Vector3(), _camUp = new THREE.Vector3();
+function updateNoseRing() {
+  const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+  if (V > 25) toThree(model.vel, _noseFwd).normalize(); else _noseFwd.copy(vFwd).normalize();
+  _nosePt.copy(vPos).addScaledVector(_noseFwd, 2000);
+  camera.getWorldDirection(_camFwd);
+  _noseDir.copy(_nosePt).sub(camera.position);
+  const w = window.innerWidth, h = window.innerHeight;
+  let x, y;
+  if (_noseDir.dot(_camFwd) > 1) {
+    tmp.copy(_nosePt).project(camera);
+    x = (tmp.x * 0.5 + 0.5) * w; y = (-tmp.y * 0.5 + 0.5) * h;
+  } else {
+    // Nose points behind the camera: put the ring on the matching screen edge.
+    _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    const rx = _noseDir.dot(_camRight), ry = _noseDir.dot(_camUp);
+    const m = Math.max(Math.abs(rx), Math.abs(ry), 1e-6);
+    x = w * 0.5 + (rx / m) * w * 0.5; y = h * 0.5 - (ry / m) * h * 0.5;
+  }
+  x = clamp(x, 18, w - 18); y = clamp(y, 18, h - 18);
+  nose.x = x; nose.y = y;
+  // Hide the ring once the nose has reached the circle (it merges into it).
+  if (Math.hypot(x - stick.x, y - stick.y) < 14) { nose.visible = false; } else { nose.visible = true; }
+  noseEl.style.display = nose.visible ? 'block' : 'none';
+  if (nose.visible) noseEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 }
 
 function resize() {
@@ -618,28 +670,22 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (!stick.x && !stick.y) centerStick();
+  const p = clampScreen(stick.x, stick.y);
+  stick.x = p[0]; stick.y = p[1];
 }
 window.addEventListener('resize', resize);
 resize();
 
-// --- Touch circle: appears where the finger touches and follows the finger ---
+// --- Touch circle: always shown, starts in the centre, moves only by dragging ---
 const stickEl = document.getElementById('stick');
 const perf = { fps: 0, frameMs: 0, stepMs: 0, stepsPerFrame: 0, physFrameMs: 0,
   frames: 0, frameAcc: 0, physAcc: 0, stepAcc: 0, stepCount: 0, t0: performance.now() };
 const perfEls = { fps: el('perfFps'), frame: el('perfFrame'), step: el('perfStep') };
 function updateStick(s) {
-  if (input.touch.active) {
-    stickEl.style.display = 'block';
-    stickEl.style.transform = `translate(${input.touch.x}px, ${input.touch.y}px)`;
-  } else if (s.sx !== 0 || s.sy !== 0) {
-    // Keyboard / dpad steering: show the circle at the matching screen position.
-    const x = window.innerWidth / 2 + s.sx * (window.innerWidth / 2 - 30);
-    const y = window.innerHeight / 2 - s.sy * (window.innerHeight / 2 - 30);
-    stickEl.style.display = 'block';
-    stickEl.style.transform = `translate(${x}px, ${y}px)`;
-  } else {
-    stickEl.style.display = 'none';
-  }
+  const p = aimPixel(s);
+  stickEl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
+  stickEl.style.display = 'block';
 }
 
 function frame(now) {
@@ -650,6 +696,8 @@ function frame(now) {
   if (dt > 0.1) dt = 0.1;
   const s = stickState();
   steer.sx = s.sx; steer.sy = s.sy;
+  updatePlaneTransform();
+  updateCamera(dt);
   const targetThree = computeTargetDir(s);
   const inp = readInputs(s, toPhysics(targetThree));
   acc += dt;
@@ -664,7 +712,7 @@ function frame(now) {
   if (steps === 16) acc = 0;
   const T = model.telemetry();
   updatePlaneTransform();
-  updateCamera(dt, s);
+  updateNoseRing();
   updateStick(s);
   renderer.render(scene, camera);
   updateHud(T);
@@ -691,6 +739,7 @@ requestAnimationFrame(frame);
 // For quick checks from the browser console
 window.__sim3d = {
   model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, screenSteer, stickState, readInputs, computeTargetDir,
+  stick, nose, centerStick,
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
 };
 </script>
