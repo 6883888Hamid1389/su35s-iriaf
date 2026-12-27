@@ -129,7 +129,7 @@
 </div>
 
 <div id="bottom">
-  <div id="thrWrap"><span>گاز: <b id="thrLabel">70</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="70"></div>
+  <div id="thrWrap"><span>گاز: <b id="thrLabel">100</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="100"></div>
   <div class="row">
     <button id="modeBtn">حالت: هدایت</button>
     <button id="tvcBtn">TVC: خاموش</button>
@@ -300,6 +300,10 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
 
 // --- Flight model ---
 const model = new FlightModel();
+// Start at ~60% internal fuel (24.2 t, close to normal take-off weight). Full ferry tanks
+// (28.8 t) made the fighter noticeably sluggish in turns; combat/demo load is lighter.
+const START_FUEL = CONST.fuelMax * 0.6;
+model.setFuel(START_FUEL);
 const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
@@ -315,7 +319,7 @@ let acc = 0, lastT = performance.now();
 const input = {
   touch: { active: false, id: null, x: 0, y: 0 },
   dp: { up: false, down: false, left: false, right: false },
-  throttle: 0.7, tvc: false, mode: 'instructor',
+  throttle: 1.0, tvc: false, mode: 'instructor',
 };
 const steer = { sx: 0, sy: 0 };
 const STICK_PAD = 30;
@@ -391,9 +395,9 @@ modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
   if (cobraActive) endCobra();
-  model.reset(); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false;
+  model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false;
   centerStick();
-  setThrottleUI(0.7);
+  setThrottleUI(1.0);
 };
 
 const keys = {};
@@ -428,7 +432,7 @@ const DEG = Math.PI / 180;
 const STEER = {
   sim:        { kTurn: 5.0, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 3.6,  pitchMax: 0.70, kRoll: 4.6, kPitch: 3.4, yawMax: 0.50 },
   realistic:  { kTurn: 5.0, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 3.14, pitchMax: 0.60, kRoll: 4.2, kPitch: 3.0, yawMax: 0.40 },
-  instructor: { kTurn: 3.8, nMax: 8.0,  alphaMax: 25 * DEG, rollMax: 2.8,  pitchMax: 0.50, kRoll: 3.8, kPitch: 2.6, yawMax: 0.35 },
+  instructor: { kTurn: 3.8, nMax: 8.5,  alphaMax: 26 * DEG, rollMax: 2.8,  pitchMax: 0.50, kRoll: 3.8, kPitch: 2.6, yawMax: 0.35 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
@@ -526,6 +530,7 @@ function readInputs(s, targetPhys) {
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: T.alphaDeg * DEG,
     mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
+    cl: (model.tbl && model.tbl.CL) || 0,
   }, targetPhys, cfg);
   return Object.assign({ rates }, base);
 }

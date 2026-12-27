@@ -53,7 +53,9 @@ function table(xs, ys, x) {
 // --- Aerodynamic tables (body-axis alpha, degrees) ---------------------------------
 // Attached-flow + post-stall lift curve.  Odd in alpha. [EST, generic fighter]
 const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
-const CL_T = [0.00, 0.47, 0.92, 1.24, 1.44, 1.56, 1.60, 1.45, 1.25, 1.05, 0.94, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
+// LERX/vortex lift raises the clean peak to ~1.90 at 30 deg (Su-27/35 class,
+// tuned to public sustained turn ~22-23 deg/s and instantaneous ~28 deg/s).
+const CL_T = [0.00, 0.47, 0.92, 1.24, 1.50, 1.74, 1.90, 1.74, 1.46, 1.18, 1.00, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
 // Extra separated-flow drag after stall (added to CD0 + induced + wave drag).
 const CD_POST = [0, 0, 0, 0, 0, 0.02, 0.08, 0.20, 0.42, 0.62, 0.78, 1.05, 1.30, 1.48, 1.55, 1.48, 1.30, 1.05, 0.62, 0.34, 0.18, 0.08, 0.04];
 
@@ -115,7 +117,7 @@ export const CONST = {
 
   // Aerodynamic coefficients [EST, generic fighter / tuned]
   CD0: 0.022,
-  kInduced: 0.105,       // 1/(pi*AR*e), AR~3.78, e~0.8
+  kInduced: 0.088,       // 1/(pi*AR*e), AR~3.78, e~0.95 (LERX vortex lift raises effective Oswald)
   alphaStallDeg: 32,
   alphaCritDeg: 28,
   Cm_alpha: -0.45,
@@ -277,6 +279,8 @@ export class FlightModel {
       const auth = V <= 170 ? 1 : Math.max(0.32, Math.pow(170 / Math.max(V, 1), 1.5));
       const machAuth = mach < 0.8 ? 1 : (mach > 1.25 ? 0.75 : 1 + 0.12 * Math.sin((mach - 0.8) / 0.45 * Math.PI));
       const eff = effBase * auth * machAuth;
+      // Vertical tail is blanked in stall/spin: weathercock stability and yaw damping fade.
+      const finBlank = clamp((50 - alphaDeg) / 30, 0.15, 1);
       const K = C.fcsGain;
 
       const CmBase = C.Cm0 + (alphaDeg <= C.alphaStallDeg
@@ -296,7 +300,7 @@ export class FlightModel {
         roll = clamp((C.Ixx * this.mass / C.massRef * K * ((rt.roll || 0) - ph) - base) / dR, -1, 1);
       } else roll = 0;
       if (dY > 10) {
-        const base = qSb * (C.Cn_beta * beta + C.Cn_r * dampEff * rh * yScale + C.Cn_p * dampEff * ph * yScale);
+        const base = qSb * (C.Cn_beta * beta * finBlank + C.Cn_r * dampEff * finBlank * rh * yScale + C.Cn_p * dampEff * ph * yScale);
         yaw = clamp((C.Izz * this.mass / C.massRef * K * ((rt.yaw || 0) - rh) - base) / dY, -1, 1);
       } else yaw = 0;
     } else {
@@ -318,6 +322,7 @@ export class FlightModel {
     const auth = V <= 170 ? 1 : Math.max(0.32, Math.pow(170 / Math.max(V, 1), 1.5));
     const machAuth = mach < 0.8 ? 1 : (mach > 1.25 ? 0.75 : 1 + 0.12 * Math.sin((mach - 0.8) / 0.45 * Math.PI));
     const eff = effBase * auth * machAuth;
+    const finBlank = clamp((50 - alphaDeg) / 30, 0.15, 1);
     const qScale = C.c / (2 * Math.max(V, 10));
     const yScale = C.b / (2 * Math.max(V, 10));
 
@@ -333,7 +338,7 @@ export class FlightModel {
       : sgn * (C.Cm_alpha * C.alphaStallDeg * Math.PI / 180 + C.Cm_post * (Math.abs(alpha) - C.alphaStallDeg * Math.PI / 180)));
     const Cm = CmBase + C.Cm_de * pitch * eff * C.deltaMax + C.Cm_q * dampEff * qh * qScale;
     const Cl = C.Cl_beta * beta + C.Cl_da * roll * eff * C.deltaMax + C.Cl_p * dampEff * (1 - 0.35 * spinOver) * ph * yScale + C.Cl_r * dampEff * rh * yScale;
-    const Cn = C.Cn_beta * beta + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * (1 - 0.55 * spinOver) * rh * yScale + C.Cn_p * dampEff * ph * yScale;
+    const Cn = C.Cn_beta * beta * finBlank + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * (1 - 0.55 * spinOver) * finBlank * rh * yScale + C.Cn_p * dampEff * ph * yScale;
     const tauDesired = [qSb * Cl, qSc * Cm, qSb * Cn];
 
     const hVol = (C.xTail / C.c) * (C.St / C.S);   // ~0.248
@@ -375,7 +380,7 @@ export class FlightModel {
     const tL = cross(rL, FL), tR = cross(rR, FR);
 
     // Vertical tail: fin side force from beta/rudder at x=-xTail, capped at fin stall.
-    const CnStatic = C.Cn_beta * beta + C.Cn_dr * yaw * eff * C.deltaMax;
+    const CnStatic = C.Cn_beta * beta * finBlank + C.Cn_dr * yaw * eff * C.deltaMax;
     const CYv = clamp(-CnStatic / vVol, -C.vTailCYmax, C.vTailCYmax) * vBlank;
     const CYvShare = (C.Sv / C.S) * CYv;
     const CYfuse = CY - CYvShare;

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FlightModel, CONST } from '../sim/physics.js';
+import { pursuitRates } from '../sim/pursuit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(__dirname, 'data');
@@ -181,46 +182,52 @@ function test03() {
   return ok;
 }
 
-// --- Test 4: horizontal turns at different speeds ----------------------------------
-function turnPilot(m, targetBank, altTarget, rec, t0, duration) {
-  let bankAtStart = null, hdgAtStart = null, sumG = 0, nG = 0, sumTurn = 0, nTurn = 0;
+// --- Test 4: sustained full-deflection turns at different speeds --------------------
+// Drives the same pursuit controller as the 3D page (circle at the screen edge): target on
+// the horizon 20 deg to the right of the current flight path, realistic mode limits
+// (9 G / 28 deg AoA), full afterburner. Turn rate is the integrated flight-path heading rate.
+const TURN_CFG = { kTurn: 5.0, nMax: 9.0, alphaMax: 28 * DEG, rollMax: 3.14, pitchMax: 0.60, kRoll: 4.2, kPitch: 3.0, yawMax: 0.40, yawIn: 0 };
+function turnPilot(m, rec, duration) {
+  const stats = { hdg: 0, sumG: 0, nG: 0, maxG: 0, maxAoa: 0, minAlt: 1e9, maxAlt: -1e9, prevH: null };
   for (let i = 0; i < duration * 120; i++) {
-    const t = t0 + i / 120, T = m.telemetry();
-    const bank = T.rollDeg * DEG;
-    const rollCmd = clamp((targetBank * DEG - bank) * 2.6, -2.2, 2.2);
-    const V = Math.max(T.tasMs, 30);
-    const qTurn = Math.tan(bank) * 9.81 / V * Math.sin(bank);
-    const qCmd = clamp(qTurn, -0.35, 0.35) + clamp(-T.vsMs * 0.010 - 0.0002 * (T.alt - altTarget), -0.10, 0.10);
-    m.step(1 / 120, { rates: { roll: rollCmd, pitch: qCmd, yaw: 0 }, throttle: 0.95, tvc: false });
+    const t = i / 120, T = m.telemetry();
+    const h = Math.atan2(m.vel[1], m.vel[0]);
+    const tgt = [Math.cos(h + 20 * DEG), Math.sin(h + 20 * DEG), 0]; // horizon, 20 deg right
+    const rates = pursuitRates({
+      vel: m.vel, q: m.q, omega: m.omega, alpha: T.alphaDeg * DEG, mass: m.mass,
+      qbar: (m.tbl && m.tbl.qbar) || 0, cl: (m.tbl && m.tbl.CL) || 0,
+    }, tgt, TURN_CFG);
+    m.step(1 / 120, { rates, throttle: 1.0, tvc: false });
     rec.maybe(t);
-    if (t - t0 > 4) {
-      sumG += T.gForce; nG++;
-      if (bankAtStart === null) { bankAtStart = T.headingDeg; hdgAtStart = T.headingDeg; }
-      let dh = T.headingDeg - rec._lastHdg;
-      if (rec._lastHdg !== undefined) { if (dh > 180) dh -= 360; if (dh < -180) dh += 360; sumTurn += dh; nTurn++; }
-      rec._lastHdg = T.headingDeg;
+    if (t >= 4) {
+      const h2 = Math.atan2(m.vel[1], m.vel[0]);
+      if (stats.prevH !== null) {
+        let dh = h2 - stats.prevH; if (dh > Math.PI) dh -= 2 * Math.PI; if (dh < -Math.PI) dh += 2 * Math.PI;
+        stats.hdg += dh * RAD;
+      }
+      stats.prevH = h2;
+      const T1 = m.telemetry();
+      stats.sumG += T1.gForce; stats.nG++;
+      stats.maxG = Math.max(stats.maxG, T1.gForce); stats.maxAoa = Math.max(stats.maxAoa, T1.alphaDeg);
+      stats.minAlt = Math.min(stats.minAlt, T1.alt); stats.maxAlt = Math.max(stats.maxAlt, T1.alt);
     }
   }
+  return stats;
 }
 function test04() {
   const out = [];
   for (const V of [150, 220, 300]) {
-    const m = init({ V, alt: 3000, fuel: 7000, spool: 0.9, throttle: 0.95 });
+    const m = init({ V, alt: 3000, fuel: 7000, spool: 0.9, throttle: 1.0 });
     const rec = new Rec(m, '04_turn_' + V, 0.25);
-    rec._lastHdg = undefined;
-    const T0 = m.telemetry();
-    turnPilot(m, 70, 3000, rec, 0, 14);
+    const s = turnPilot(m, rec, 14);
     rec.save();
     const T = m.telemetry();
-    // total heading change over the turn (unwrapped by integrating rate from samples is complex); use sample diff
-    const h0 = rec.rows.find(r => r.t >= 4)?.headingDeg ?? 0;
-    let hChange = T.headingDeg - h0; if (hChange > 180) hChange -= 360; if (hChange < -180) hChange += 360;
-    const avgWR = hChange > 0 ? (hChange * DEG) : (Math.abs(hChange) * DEG);
-    out.push({ V0: V * 3.6, tas: T.tasKmh, bank: T.rollDeg, hdgChange: hChange, turnRateDegS: Math.abs(hChange) / 10, radiusM: T.tasMs / Math.max(Math.abs(hChange * DEG) / 10, 1e-4), g: T.gForce, alt: T.alt, aoa: T.alphaDeg });
+    const turnRate = s.hdg / 10;
+    out.push({ V0: V * 3.6, tas: T.tasKmh, bank: T.rollDeg, hdgChange: s.hdg, turnRateDegS: turnRate, radiusM: T.tasMs / Math.max(Math.abs(turnRate) * DEG, 1e-4), g: s.sumG / Math.max(s.nG, 1), maxG: s.maxG, maxAoA: s.maxAoa, alt: T.alt, altMin: s.minAlt, altMax: s.maxAlt, aoa: T.alphaDeg });
   }
-  const ok = out.every(r => Math.abs(r.bank) > 55 && Math.abs(r.hdgChange) > 25 && r.g > 1.3 && r.g < 9.5 && Math.abs(r.alt - 3000) < 400);
+  const ok = out.every(r => Math.abs(r.bank) > 60 && r.turnRateDegS > 12 && r.turnRateDegS < 40 && r.maxG > 1.3 && r.maxG < 9.6 && r.altMin > 2300 && r.altMax < 3700);
   recordResult('04-turn', 'گردش افقی با سرعت‌های 150/220/300 m/s', ok, { turns: out },
-    out.map(o => `${fmt(o.V0,0)} km/h: bank ${fmt(o.bank,0)}°, turn ${fmt(o.turnRateDegS,1)}°/s, R ${fmt(o.radiusM,0)} m, G ${fmt(o.g,1)}`).join(' | '));
+    out.map(o => `${fmt(o.V0,0)} km/h: ${fmt(o.turnRateDegS,1)}°/s, R ${fmt(o.radiusM,0)} m, bank ${fmt(o.bank,0)}°, G ${fmt(o.g,1)}–${fmt(o.maxG,1)}, AoA max ${fmt(o.maxAoA,0)}°, end ${fmt(o.tas,0)} km/h`).join(' | '));
   return ok;
 }
 
@@ -537,34 +544,51 @@ function test16() {
 }
 
 // --- Test 17: spin entry, sustain and recovery -------------------------------------
+// Recovery follows the real spin-recovery procedure: throttle up, stick forward,
+// neutral ailerons, full opposite rudder ONLY until rotation stops, then rudder centred.
+// Holding full opposite rudder after rotation stops would yaw the aircraft the other way
+// (excess reverse rotation), so the anti-spin input is released at zero yaw rate.
 function test17() {
   const m = init({ V: 90, alt: 4000, fuel: 6000, spool: 0.2, throttle: 0.0 });
   const rec = new Rec(m, '17_spin', 0.1);
-  let t = 0, maxAoA = 0, maxYaw = 0, maxRoll = 0, altAt5 = 4000, yawAt5 = 0, yawAt65 = 0, rollAt5 = 0, rollAt65 = 0, yawTotal5 = 0, yawTotal65 = 0;
+  let t = 0, maxAoA = 0, maxYaw = 0, maxRoll = 0, altAt5 = 4000, yawAt5 = 0, yawAt65 = 0, yawTotal5 = 0, yawTotal65 = 0;
+  let antiTime = 0, releaseT = null, minYawTotal = 0, minRecYaw = 0, yawAtRelease = 0;
   for (let i = 0; i < 10 * 120; i++) {
     let inp;
     if (t < 5) inp = { pitch: 1, roll: 0.6, yaw: 1, throttle: 0, tvc: false };
     else if (t < 6.5) inp = { pitch: 0, roll: 0, yaw: 0, throttle: 0.3, tvc: false };
-    else inp = { pitch: -0.2, roll: -0.8, yaw: -1, throttle: 0.8, tvc: false };
+    else {
+      if (releaseT === null) antiTime += 1 / 120;
+      const Tr = m.telemetry();
+      if (releaseT === null && (Tr.yawRateDeg <= 0 || antiTime >= 2.0)) { releaseT = t; yawAtRelease = Tr.yawRateDeg; }
+      if (releaseT === null) inp = { pitch: -0.2, roll: 0, yaw: -1, throttle: 0.8, tvc: false };
+      else inp = { pitch: -0.2, roll: 0, yaw: 0, throttle: 0.8, tvc: false };
+    }
     m.step(1 / 120, inp);
     rec.maybe(t);
     const T = m.telemetry();
     if (T.alphaDeg > maxAoA) maxAoA = T.alphaDeg;
     if (t >= 2.5 && t < 5) { maxYaw = Math.max(maxYaw, Math.abs(T.yawRateDeg)); maxRoll = Math.max(maxRoll, Math.abs(T.rollRateDeg)); }
-    if (Math.abs(t - 5) < 0.005) { altAt5 = T.alt; yawAt5 = T.yawRateDeg; rollAt5 = T.rollRateDeg; yawTotal5 = T.yawTotalDeg; }
-    if (Math.abs(t - 6.5) < 0.005) { yawAt65 = T.yawRateDeg; rollAt65 = T.rollRateDeg; yawTotal65 = T.yawTotalDeg; }
+    if (Math.abs(t - 5) < 0.005) { altAt5 = T.alt; yawAt5 = T.yawRateDeg; yawTotal5 = T.yawTotalDeg; }
+    if (Math.abs(t - 6.5) < 0.005) { yawAt65 = T.yawRateDeg; yawTotal65 = T.yawTotalDeg; minYawTotal = T.yawTotalDeg; }
+    if (t >= 6.5) {
+      minYawTotal = Math.min(minYawTotal, T.yawTotalDeg);
+      minRecYaw = Math.min(minRecYaw, T.yawRateDeg);
+    }
     t += 1 / 120;
   }
   rec.save();
   const T = m.telemetry();
   const rows = rec.rows;
   const yawRotDelta = Math.abs(yawTotal65 - yawTotal5);
+  const reverseRot = Math.abs(minYawTotal - yawTotal65);
   writeChart('17_spin', 'Spin: AoA, yaw rate, roll rate, altitude', rows.map(r => r.t),
     [{ label: 'AoA (deg)', ys: rows.map(r => r.aoaDeg), color: '#ff8a6a' }, { label: 'Yaw rate (deg/s)', ys: rows.map(r => r.yawRateDeg), color: '#6fb4e8' }, { label: 'Roll rate (deg/s)', ys: rows.map(r => r.rollRateDeg), color: '#f2d24a' }, { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' }]);
-  const ok = maxAoA >= 35 && maxYaw >= 35 && maxRoll >= 25 && (4000 - altAt5) > 30 && yawRotDelta > 20 && T.alphaDeg < 20 && Math.abs(T.yawRateDeg) < 20 && T.alt > 0;
+  const ok = maxAoA >= 35 && maxYaw >= 35 && maxRoll >= 25 && (4000 - altAt5) > 30 && yawRotDelta > 20
+    && yawAt65 > 0 && releaseT !== null && reverseRot < 25 && T.alphaDeg < 20 && Math.abs(T.yawRateDeg) < 5 && T.alt > 0;
   recordResult('17-spin', 'ورود به Spin، ادامه در حالت خنثی و بازیابی با کنترل خلاف جهت', ok,
-    { maxAoA, maxYawRate: maxYaw, maxRollRate: maxRoll, altAt5, yawAt5, yawAt65, yawRotDelta, finalAoA: T.alphaDeg, finalYawRate: T.yawRateDeg, finalRollRate: T.rollRateDeg, finalTas: T.tasKmh, finalAlt: T.alt, beta: T.betaDeg },
-    `spin: maxAoA ${fmt(maxAoA,1)}°, max yaw ${fmt(maxYaw,1)}°/s, max roll ${fmt(maxRoll,1)}°/s, alt loss ${fmt(4000 - altAt5,0)} m | neutral 1.5s: yaw ${fmt(yawAt5,1)}→${fmt(yawAt65,1)}°/s, yaw rotation ${fmt(yawRotDelta,1)}° | recovered AoA ${fmt(T.alphaDeg,1)}°, yaw rate ${fmt(T.yawRateDeg,1)}°/s`);
+    { maxAoA, maxYawRate: maxYaw, maxRollRate: maxRoll, altAt5, yawAt5, yawAt65, yawRotDelta, releaseT, antiTime, yawAtRelease, minRecYaw, reverseRot, finalAoA: T.alphaDeg, finalYawRate: T.yawRateDeg, finalRollRate: T.rollRateDeg, finalTas: T.tasKmh, finalAlt: T.alt, beta: T.betaDeg },
+    `spin: maxAoA ${fmt(maxAoA,1)}°, max yaw ${fmt(maxYaw,1)}°/s, max roll ${fmt(maxRoll,1)}°/s, alt loss ${fmt(4000 - altAt5,0)} m | neutral 1.5s: yaw ${fmt(yawAt5,1)}→${fmt(yawAt65,1)}°/s, rotation ${fmt(yawRotDelta,1)}° | recovery: rudder held ${fmt(antiTime,2)}s (yaw ${fmt(yawAtRelease,1)}°/s then centred), reverse rotation ${fmt(reverseRot,1)}°, final AoA ${fmt(T.alphaDeg,1)}°, yaw rate ${fmt(T.yawRateDeg,1)}°/s`);
   return ok;
 }
 

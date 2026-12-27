@@ -79,11 +79,26 @@ export function pursuitRates(st, target, cfg) {
   const rollErr = Math.atan2(dot(cross(ub, lProj), f), dot(ub, lProj));
   const pCmd = clamp(cfg.kRoll * rollErr, -cfg.rollMax, cfg.rollMax);
 
-  // Required lift coefficient -> alpha command -> pitch rate command.
+  // Required lift coefficient -> alpha command.
   const qbar = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
   const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
   const alphaCmd = clamp(alphaForCL(CLreq), -8 * DEG, cfg.alphaMax);
-  const qCmd = clamp(cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
+
+  // Pitch-rate feed-forward: rotate the body with the flight path at the lift the
+  // aircraft actually has now (body-up projected lift minus the gravity component it
+  // cancels).  This removes the turn-rate droop of a pure proportional alpha loop
+  // without over-pitching past the alpha command.
+  const ubPerp = [ub[0] - vh[0] * dot(ub, vh), ub[1] - vh[1] * dot(ub, vh), ub[2] - vh[2] * dot(ub, vh)];
+  const ubN = vnorm(ubPerp);
+  const clNow = st.cl !== undefined ? st.cl : 0;
+  const aLiftNow = (qbar * CONST.S * clNow) / st.mass;
+  const aLiftAct = [ubN[0] * aLiftNow, ubN[1] * aLiftNow, ubN[2] * aLiftNow];
+  const gPerp = [gvec[0] - vh[0] * gp, gvec[1] - vh[1] * gp, gvec[2] - vh[2] * gp];
+  const aNet = [aLiftAct[0] - gPerp[0], aLiftAct[1] - gPerp[1], aLiftAct[2] - gPerp[2]];
+  const omW = cross(vh, aNet); // flight-path rotation rate vector = omW / V
+  const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
+  const qFF = clamp(omB[1], -cfg.pitchMax, cfg.pitchMax);
+  const qCmd = clamp(qFF + cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
 
   return { roll: pCmd, pitch: qCmd, yaw: yawCmd };
 }
