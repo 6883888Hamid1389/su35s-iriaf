@@ -26,6 +26,12 @@ public / manufacturer-level figures. This is **not** a proprietary War Thunder d
 | `CD0`, induced factor | 0.022, 0.105 | EST | Generic fighter estimate; tuned to ~L/D 10 subsonic. Low confidence. |
 | Structural G warning | 10.5 G | EST | Display warning only; not a hard limiter. Low confidence. |
 | Atmosphere | ISA 0–25 km | PUB | Standard atmosphere equations. High confidence. |
+| Horizontal tail area / arm (`St`, `xTail`) | 14 m² / 5.5 m | EST | Component build-up geometry; tail lift capped at `hTailCLmax` 1.35. Low confidence. |
+| Vertical tail area / arm (`Sv`, `xTail`) | 8 m² / 5.5 m | EST | Component build-up geometry; fin side force capped at `vTailCYmax` 1.30. Low confidence. |
+| Wing reference point (`xWing`, y) | 0.15 m, ±b/4 | EST | Half-wing centroid used for panel forces and roll moment. Low confidence. |
+| Vertical tail height (`zVtail`) | -0.9 m | EST | Above CG in body z-down axes. Low confidence. |
+| Spin damping loss (`1 - 0.55·spinOver` yaw, `1 - 0.35·spinOver` roll) | spinOver=(AoA-30)/30 clamp 0..1 | EST | Post-stall autorotation model; scaled by sideslip asymmetry so symmetric Cobra stays clean. Low confidence. |
+| Spin coupling terms | yaw 0.006·qSb, roll 0.004·qSb | EST | Autorotation feedback above 28° AoA with sideslip asymmetry. Low confidence. |
 
 ## Physics step
 - Fixed 1/120 s. If the caller supplies a larger `dt` (low FPS), `FlightModel.step`
@@ -33,3 +39,14 @@ public / manufacturer-level figures. This is **not** a proprietary War Thunder d
 - Orientation uses a quaternion (body → world) and integrates angular velocity with
   rigid-body Euler equations. No Euler-angle clamp exists anywhere.
 - Body axes: x forward, y right, z down. World axes: x north, y east, z down.
+
+## Component aerodynamics (`sim/physics.js`)
+Five components are computed every substep: **left wing, right wing, fuselage, horizontal tail, vertical tail**.
+Each component has local flow (global air-relative velocity plus body-rate induced velocity), a local
+lift/drag/side-force coefficient, a position `r`, and a moment `r × F`.
+- Left/right wings: half-wing lift, aileron differential (±`dAil`), local-alpha roll damping, induced/parasitic drag.
+- Fuselage: lift share, side force (beta/rudder), drag.
+- Horizontal tail: lift from alpha/elevator with tail-stall cap; produces pitch moment at `x = -xTail`.
+- Vertical tail: side force from beta/rudder with fin-stall cap; produces yaw moment at `x = -xTail`.
+- The remaining stability-derivative moment (interference/downwash/panel effects) is applied as a residual so the total tuned moment stays consistent. `model.comp` exposes the per-component coefficients, forces, moments and residual.
+- Tests 16, 17 and 18 verify the component sums, spin entry/sustain/recovery, and CPU budget respectively.

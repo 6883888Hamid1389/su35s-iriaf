@@ -517,8 +517,90 @@ function test15() {
   return ok;
 }
 
+// --- Test 16: component aerodynamic breakdown -------------------------------------
+function test16() {
+  const m = init({ V: 200, alt: 3000, fuel: 7000, spool: 0.9, throttle: 0.9 });
+  for (let i = 0; i < 0.5 * 120; i++) m.step(1 / 120, { pitch: 0.3, roll: 0.6, yaw: 0.3, throttle: 0.9, tvc: false });
+  const c = m.comp, T = m.telemetry();
+  if (!c) throw new Error('component breakdown missing');
+  const liftSum = c.CL_L + c.CL_R + c.CLfuse + c.CLt * (CONST.St / CONST.S);
+  const dragSum = 2 * c.CDwingEach + c.CDfuse + c.tailDragCoef;
+  const sideSum = c.CYfuse + c.CYv * (CONST.Sv / CONST.S);
+  const allFinite = [c.CL_L, c.CL_R, c.CLfuse, c.CLt, c.CYfuse, c.CYv, c.dAil, ...c.tauComp, ...c.residual].every(Number.isFinite);
+  const comps = ['wingL', 'wingR', 'fuselage', 'htail', 'vtail'];
+  const forcesOk = comps.every(k => c[k].F.length === 3 && c[k].F.every(Number.isFinite) && c[k].M.every(Number.isFinite));
+  const ok = allFinite && forcesOk && Math.abs(liftSum - m.tbl.CL) < 0.03 && Math.abs(dragSum - m.tbl.CD) < 1e-6 && Math.abs(sideSum - m.tbl.CY) < 1e-6 && c.CL_L > c.CL_R && c.dAil > 0;
+  recordResult('16-components', 'مدل آیرودینامیکی جزء‌به‌جزء (بال چپ/راست، بدنه، دم افقی/عمودی)', ok,
+    { CL_L: c.CL_L, CL_R: c.CL_R, CLfuse: c.CLfuse, CLt: c.CLt, CYv: c.CYv, CYfuse: c.CYfuse, dAil: c.dAil, CDwingEach: c.CDwingEach, CDfuse: c.CDfuse, liftSum, CL: m.tbl.CL, dragSum, CD: m.tbl.CD, sideSum, CY: m.tbl.CY, tauComp: c.tauComp, residual: c.residual, forces: { wingL: c.wingL.F, wingR: c.wingR.F, fuselage: c.fuselage.F, htail: c.htail.F, vtail: c.vtail.F } },
+    `CL_L ${fmt(c.CL_L,3)}, CL_R ${fmt(c.CL_R,3)}, fus ${fmt(c.CLfuse,3)}, htail ${fmt(c.CLt,3)}, vtail CY ${fmt(c.CYv,3)} | sums: lift ${fmt(liftSum,3)} vs CL ${fmt(m.tbl.CL,3)}, drag ${fmt(dragSum,3)} vs CD ${fmt(m.tbl.CD,3)}`);
+  return ok;
+}
+
+// --- Test 17: spin entry, sustain and recovery -------------------------------------
+function test17() {
+  const m = init({ V: 90, alt: 4000, fuel: 6000, spool: 0.2, throttle: 0.0 });
+  const rec = new Rec(m, '17_spin', 0.1);
+  let t = 0, maxAoA = 0, maxYaw = 0, maxRoll = 0, altAt5 = 4000, yawAt5 = 0, yawAt65 = 0, rollAt5 = 0, rollAt65 = 0, yawTotal5 = 0, yawTotal65 = 0;
+  for (let i = 0; i < 10 * 120; i++) {
+    let inp;
+    if (t < 5) inp = { pitch: 1, roll: 0.6, yaw: 1, throttle: 0, tvc: false };
+    else if (t < 6.5) inp = { pitch: 0, roll: 0, yaw: 0, throttle: 0.3, tvc: false };
+    else inp = { pitch: -0.2, roll: -0.8, yaw: -1, throttle: 0.8, tvc: false };
+    m.step(1 / 120, inp);
+    rec.maybe(t);
+    const T = m.telemetry();
+    if (T.alphaDeg > maxAoA) maxAoA = T.alphaDeg;
+    if (t >= 2.5 && t < 5) { maxYaw = Math.max(maxYaw, Math.abs(T.yawRateDeg)); maxRoll = Math.max(maxRoll, Math.abs(T.rollRateDeg)); }
+    if (Math.abs(t - 5) < 0.005) { altAt5 = T.alt; yawAt5 = T.yawRateDeg; rollAt5 = T.rollRateDeg; yawTotal5 = T.yawTotalDeg; }
+    if (Math.abs(t - 6.5) < 0.005) { yawAt65 = T.yawRateDeg; rollAt65 = T.rollRateDeg; yawTotal65 = T.yawTotalDeg; }
+    t += 1 / 120;
+  }
+  rec.save();
+  const T = m.telemetry();
+  const rows = rec.rows;
+  const yawRotDelta = Math.abs(yawTotal65 - yawTotal5);
+  writeChart('17_spin', 'Spin: AoA, yaw rate, roll rate, altitude', rows.map(r => r.t),
+    [{ label: 'AoA (deg)', ys: rows.map(r => r.aoaDeg), color: '#ff8a6a' }, { label: 'Yaw rate (deg/s)', ys: rows.map(r => r.yawRateDeg), color: '#6fb4e8' }, { label: 'Roll rate (deg/s)', ys: rows.map(r => r.rollRateDeg), color: '#f2d24a' }, { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' }]);
+  const ok = maxAoA >= 35 && maxYaw >= 35 && maxRoll >= 25 && (4000 - altAt5) > 30 && yawRotDelta > 20 && T.alphaDeg < 20 && Math.abs(T.yawRateDeg) < 20 && T.alt > 0;
+  recordResult('17-spin', 'ورود به Spin، ادامه در حالت خنثی و بازیابی با کنترل خلاف جهت', ok,
+    { maxAoA, maxYawRate: maxYaw, maxRollRate: maxRoll, altAt5, yawAt5, yawAt65, yawRotDelta, finalAoA: T.alphaDeg, finalYawRate: T.yawRateDeg, finalRollRate: T.rollRateDeg, finalTas: T.tasKmh, finalAlt: T.alt, beta: T.betaDeg },
+    `spin: maxAoA ${fmt(maxAoA,1)}°, max yaw ${fmt(maxYaw,1)}°/s, max roll ${fmt(maxRoll,1)}°/s, alt loss ${fmt(4000 - altAt5,0)} m | neutral 1.5s: yaw ${fmt(yawAt5,1)}→${fmt(yawAt65,1)}°/s, yaw rotation ${fmt(yawRotDelta,1)}° | recovered AoA ${fmt(T.alphaDeg,1)}°, yaw rate ${fmt(T.yawRateDeg,1)}°/s`);
+  return ok;
+}
+
+// --- Test 18: mobile CPU performance budget ----------------------------------------
+function test18() {
+  const N = 5000, dt = 1 / 120;
+  const m = init({ V: 200, alt: 3000, fuel: 7000, spool: 0.85, throttle: 0.85 });
+  const mem0 = process.memoryUsage().heapUsed;
+  const t0 = performance.now();
+  for (let i = 0; i < N; i++) {
+    m.step(dt, { pitch: 0.2 * Math.sin(i * 0.011), roll: 0.6 * Math.cos(i * 0.007), yaw: 0.12 * Math.sin(i * 0.003), throttle: 0.85, tvc: false });
+  }
+  const t1 = performance.now();
+  const avgMs = (t1 - t0) / N;
+  const cpuPerSimSec = avgMs * 120;
+  const mem1 = process.memoryUsage().heapUsed;
+  // Low-FPS outer loop: 10 fps for 10 s, each frame uses internal substeps
+  const m2 = init({ V: 200, alt: 3000, fuel: 7000, spool: 0.85, throttle: 0.85 });
+  const t2 = performance.now();
+  let frames = 0;
+  for (let tt = 0; tt < 10; tt += 0.1) {
+    m2.step(0.1, { pitch: 0.25, roll: 0.8, yaw: 0.15, throttle: 0.85, tvc: false });
+    frames++;
+  }
+  const t3 = performance.now();
+  const msPer10fpsFrame = (t3 - t2) / frames;
+  const T = m2.telemetry();
+  const ok = Number.isFinite(T.tasKmh) && avgMs < 0.5 && msPer10fpsFrame < 4.0 && cpuPerSimSec < 60;
+  recordResult('18-mobile-perf', 'عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps', ok,
+    { steps: N, avgMsPerStep: avgMs, stepsPerSec: 1000 / avgMs, physicsCpuMsPerSimSec: cpuPerSimSec, msPer10fpsFrame, substepsAt10fps: 12, heapDeltaMB: (mem1 - mem0) / 1048576, lowFpsFinite: Number.isFinite(T.tasKmh), lowFpsTas: T.tasKmh, lowFpsAlt: T.alt },
+    `${fmt(avgMs,4)} ms/step, ${fmt(1000 / avgMs,0)} steps/s, ${fmt(cpuPerSimSec,2)} ms CPU per 1 s sim | 10 fps frame (12 substeps): ${fmt(msPer10fpsFrame,3)} ms | heap Δ ${fmt((mem1 - mem0) / 1048576,2)} MB (VM, not Galaxy A06)`);
+  return ok;
+}
+
 // --- Run all -----------------------------------------------------------------------
-const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15];
+const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15, test16, test17, test18];
 for (const fn of tests) {
   try { fn(); }
   catch (err) { recordResult(fn.name, 'ERROR', false, { error: String(err && err.stack || err) }, 'exception'); }

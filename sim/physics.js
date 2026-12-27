@@ -90,6 +90,14 @@ export const CONST = {
   massRef: 25000,        // inertia reference mass (kg)
   xEng: 4.2,             // [EST] nozzle distance behind CG (m)
   yEng: 1.05,            // [EST] lateral engine offset from CG (m)
+  // Component build-up geometry [EST]
+  St: 14.0,              // horizontal tail area (m2)
+  Sv: 8.0,               // vertical tail area (m2)
+  xTail: 5.5,            // tail aerodynamic centre behind CG (m)
+  xWing: 0.15,           // wing aerodynamic centre vs CG (m)
+  zVtail: -0.9,          // vertical tail centre above CG (m, body z down)
+  hTailCLmax: 1.35,      // tail lift coefficient cap
+  vTailCYmax: 1.30,      // fin side-force coefficient cap
 
   // Two AL-41F1S engines (values are PER ENGINE)
   TmaxDry: 86000,        // [PUB approx] 86 kN dry, per engine
@@ -174,6 +182,7 @@ export class FlightModel {
     this.nozzle = { pL: 0, pR: 0, yL: 0, yR: 0 };
     this.surfPitch = 0; this.surfRoll = 0; this.surfYaw = 0;
     this.rollAccum = 0; this.pitchAccum = 0; this.yawAccum = 0;
+    this.comp = null;
     this.tbl = { alpha: 0, beta: 0, V: 0, qbar: 0, CL: 0, CD: 0, CY: 0, thrust: 0, mach: 0, gLoad: 1, ias: 0, vs: 0, wind: [0, 0, 0], ge: 1 };
   }
 
@@ -312,13 +321,106 @@ export class FlightModel {
     const qScale = C.c / (2 * Math.max(V, 10));
     const yScale = C.b / (2 * Math.max(V, 10));
 
-    // --- Aerodynamic moments (dimensionless coefficients) ---
+    // --- Component aerodynamic build-up -------------------------------------------
+    // Components: left wing, right wing, fuselage, horizontal tail, vertical tail.
+    // Each component sees the local flow (global + body-rate induced velocity), produces
+    // its own lift/drag/side force, and its moment is r x F.  The remaining stability-
+    // derivative moment (e.g. fuselage/panel interference and downwash not resolved by the
+    // 5 panel forces) is applied as a residual so the tuned total moments stay unchanged.
+    const spinOver = clamp((alphaDeg - 30) / 30, 0, 1); // post-stall spin region
     const CmBase = C.Cm0 + (alphaDeg <= C.alphaStallDeg
       ? C.Cm_alpha * alpha
       : sgn * (C.Cm_alpha * C.alphaStallDeg * Math.PI / 180 + C.Cm_post * (Math.abs(alpha) - C.alphaStallDeg * Math.PI / 180)));
     const Cm = CmBase + C.Cm_de * pitch * eff * C.deltaMax + C.Cm_q * dampEff * qh * qScale;
-    const Cl = C.Cl_beta * beta + C.Cl_da * roll * eff * C.deltaMax + C.Cl_p * dampEff * ph * yScale + C.Cl_r * dampEff * rh * yScale;
-    const Cn = C.Cn_beta * beta + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * rh * yScale + C.Cn_p * dampEff * ph * yScale;
+    const Cl = C.Cl_beta * beta + C.Cl_da * roll * eff * C.deltaMax + C.Cl_p * dampEff * (1 - 0.35 * spinOver) * ph * yScale + C.Cl_r * dampEff * rh * yScale;
+    const Cn = C.Cn_beta * beta + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * (1 - 0.55 * spinOver) * rh * yScale + C.Cn_p * dampEff * ph * yScale;
+    const tauDesired = [qSb * Cl, qSc * Cm, qSb * Cn];
+
+    const hVol = (C.xTail / C.c) * (C.St / C.S);   // ~0.248
+    const vVol = (C.xTail / C.b) * (C.Sv / C.S);   // ~0.046
+    const hBlank = clamp((120 - alphaDeg) / 40, 0.25, 1); // tail blanking in deep stall
+    const vBlank = clamp((115 - alphaDeg) / 35, 0.22, 1);
+
+    // Horizontal tail: lift from alpha/elevator at x=-xTail; capped at tail stall.
+    const CmStatic = CmBase + C.Cm_de * pitch * eff * C.deltaMax;
+    const CLt = clamp(-CmStatic / hVol, -C.hTailCLmax, C.hTailCLmax) * hBlank;
+    const CLwf = CL - (C.St / C.S) * CLt; // wing + fuselage lift budget (keeps total lift = CL)
+    const CLwingTotal = 0.80 * CLwf;
+    const CLfuse = 0.20 * CLwf;
+
+    // Local alpha at a body point includes roll/pitch/yaw rate (natural damping).
+    const alphaAt = (rx, ry, rz) => {
+      const ox = qh * rz - rh * ry, oz = ph * ry - qh * rx;
+      return Math.atan2(vb[2] - oz, vb[0] - ox);
+    };
+    const wingSlope = 3.4 * dampEff; // panel lift slope per rad (attached flow)
+    const dAil = 4 * C.Cl_da * roll * eff * C.deltaMax; // aileron lift difference per panel
+    const aL = alphaAt(C.xWing, -C.b / 4, 0);
+    const aR = alphaAt(C.xWing, C.b / 4, 0);
+    const CL_L = 0.5 * CLwingTotal + dAil + wingSlope * (aL - alpha);
+    const CL_R = 0.5 * CLwingTotal - dAil + wingSlope * (aR - alpha);
+    const CDwingEach = 0.5 * 0.62 * CD;
+    const tailDragCoef = 0.012 * CLt * CLt * (C.St / C.S);
+    const CDfuse = Math.max(0, 0.38 * CD - tailDragCoef);
+
+    // Forces per component (qS * coefficient * direction)
+    const wingF = (CLp, CDp) => [
+      -qS * CDp * vhat[0] + qS * CLp * liftDir[0],
+      -qS * CDp * vhat[1] + qS * CLp * liftDir[1],
+      -qS * CDp * vhat[2] + qS * CLp * liftDir[2],
+    ];
+    const FL = wingF(CL_L, CDwingEach);
+    const FR = wingF(CL_R, CDwingEach);
+    const rL = [C.xWing, -C.b / 4, 0], rR = [C.xWing, C.b / 4, 0];
+    const tL = cross(rL, FL), tR = cross(rR, FR);
+
+    // Vertical tail: fin side force from beta/rudder at x=-xTail, capped at fin stall.
+    const CnStatic = C.Cn_beta * beta + C.Cn_dr * yaw * eff * C.deltaMax;
+    const CYv = clamp(-CnStatic / vVol, -C.vTailCYmax, C.vTailCYmax) * vBlank;
+    const CYvShare = (C.Sv / C.S) * CYv;
+    const CYfuse = CY - CYvShare;
+    const FF = [
+      -qS * CDfuse * vhat[0] + qS * CLfuse * liftDir[0],
+      -qS * CDfuse * vhat[1] + qS * CLfuse * liftDir[1] + qS * CYfuse,
+      -qS * CDfuse * vhat[2] + qS * CLfuse * liftDir[2],
+    ];
+    const rF = [C.xWing, 0, 0];
+    const tF = cross(rF, FF);
+
+    const FT = [
+      -qS * tailDragCoef * vhat[0] + qS * (C.St / C.S) * CLt * liftDir[0],
+      -qS * tailDragCoef * vhat[1] + qS * (C.St / C.S) * CLt * liftDir[1],
+      -qS * tailDragCoef * vhat[2] + qS * (C.St / C.S) * CLt * liftDir[2],
+    ];
+    const rT = [-C.xTail, 0, 0];
+    const tT = cross(rT, FT);
+
+    const FV = [0, qS * CYvShare, 0];
+    const rV = [-C.xTail, 0, C.zVtail];
+    const tV = cross(rV, FV);
+
+    const F_aero = [
+      FL[0] + FR[0] + FF[0] + FT[0] + FV[0],
+      FL[1] + FR[1] + FF[1] + FT[1] + FV[1],
+      FL[2] + FR[2] + FF[2] + FT[2] + FV[2],
+    ];
+    const tauComp = [
+      tL[0] + tR[0] + tF[0] + tT[0] + tV[0],
+      tL[1] + tR[1] + tF[1] + tT[1] + tV[1],
+      tL[2] + tR[2] + tF[2] + tT[2] + tV[2],
+    ];
+    // Residual stability-derivative moment (total moment still equals tuned tauDesired)
+    this.comp = {
+      CL_L, CL_R, CLfuse, CLt, CYv, CYfuse, CDwingEach, CDfuse, tailDragCoef,
+      CLwf, dAil, aL, aR,
+      wingL: { x: rL[0], y: rL[1], z: 0, F: FL, M: tL },
+      wingR: { x: rR[0], y: rR[1], z: 0, F: FR, M: tR },
+      fuselage: { x: rF[0], y: 0, z: 0, F: FF, M: tF },
+      htail: { x: rT[0], y: 0, z: 0, F: FT, M: tT },
+      vtail: { x: rV[0], y: 0, z: rV[2], F: FV, M: tV },
+      tauComp, residual: [tauDesired[0] - tauComp[0], tauDesired[1] - tauComp[1], tauDesired[2] - tauComp[2]],
+    };
+
 
     // --- TVC: independent nozzles, real torques from each engine thrust ---
     this.tvcOn = !!inp.tvc;
@@ -346,15 +448,9 @@ export class FlightModel {
     // Asymmetric thrust yaw torque (engine at +y offset)
     tauTvc[2] += -C.yEng * (TR - TL);
 
-    // --- Aero forces and moments ---
-    const F_aero = [
-      -qS * CD * vhat[0] + qS * CL * liftDir[0] + qS * CY * 0,
-      -qS * CD * vhat[1] + qS * CL * liftDir[1] + qS * CY,
-      -qS * CD * vhat[2] + qS * CL * liftDir[2],
-    ];
-    let tauPitch = qSc * Cm + tauTvc[1];
-    let tauRoll = qSb * Cl + tauTvc[0];
-    let tauYaw = qSb * Cn + tauTvc[2];
+    let tauPitch = tauDesired[1] + tauTvc[1];
+    let tauRoll = tauDesired[0] + tauTvc[0];
+    let tauYaw = tauDesired[2] + tauTvc[2];
 
     // --- Stall buffet, wing rock, asymmetric departure, spin tendency ---
     this.buffet = 0;
@@ -370,9 +466,18 @@ export class FlightModel {
         tauRoll += qSb * 0.0040 * amp * Math.sin(this.time * 2.1 + alpha * 3);
       }
     }
-    // Dynamic stall / spin damping loss at very high alpha
+    // Dynamic stall / spin autorotation.  Scaled by sideslip asymmetry so a symmetric
+    // Cobra stays clean while a yawed, stalled aircraft can sustain a spin.
     if (alphaDeg > 60) {
       tauYaw += qSb * 0.0030 * (alphaDeg - 60) / 60 * Math.sin(this.time * 3.3 + beta * 2);
+    }
+    if (alphaDeg > C.alphaCritDeg && V > 8) {
+      const spin = clamp((alphaDeg - 30) / 35, 0, 1);
+      const asym = clamp(Math.abs(beta) / 0.10, 0, 1);
+      if (asym > 0.02) {
+        tauYaw += qSb * 0.006 * spin * asym * (beta * 3 + clamp(rh * 2.5, -1, 1) * 0.9);
+        tauRoll += qSb * 0.004 * spin * asym * (beta * 2 + clamp(ph * 2.5, -1, 1) * 0.8);
+      }
     }
 
     // --- Integration: angular (rigid body Euler equations) ---
