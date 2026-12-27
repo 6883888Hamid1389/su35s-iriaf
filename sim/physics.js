@@ -1,4 +1,4 @@
-// Lightweight 6-DOF flight physics for Su-35 style supermaneuverability.
+// 6-DOF flight physics tuned toward War Thunder PC feel for Su-35S.
 // Body axes: x = forward, y = right, z = down. World: x = north, y = east, z = down.
 // Quaternion q maps body -> world (Hamilton, [w,x,y,z]).
 
@@ -19,12 +19,10 @@ function qnorm(q) {
   const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
   return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
 }
-// Rotate vector v by quaternion q (body -> world).
 export function qrot(q, v) {
   const p = qmul(qmul(q, [0, v[0], v[1], v[2]]), qconj(q));
   return [p[1], p[2], p[3]];
 }
-// Inverse rotation (world -> body).
 export function qrotInv(q, v) { return qrot(qconj(q), v); }
 
 function cross(a, b) {
@@ -34,7 +32,6 @@ function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function vlen(a) { return Math.hypot(a[0], a[1], a[2]); }
 function vnorm(a) { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
 
-// Table lookup with linear interpolation.
 function table(xs, ys, x) {
   if (x <= xs[0]) return ys[0];
   const n = xs.length;
@@ -48,104 +45,130 @@ function table(xs, ys, x) {
   return ys[n - 1];
 }
 
-// Lift and drag vs |AoA|. Attached flow up to the stall (~35 deg), then a
-// flat-plate-like post-stall blend: CL = 2 sin(a) cos(a), CD = 2 sin^2(a).
-// CL is an odd function (negative above 90 deg); CD is even.
+// Lift and drag vs |AoA| (attached + post-stall). Odd CL, even CD.
 const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
 const CL_T = [0.00, 0.47, 0.92, 1.24, 1.44, 1.56, 1.60, 1.45, 1.25, 1.05, 0.94, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
 const CD_T = [0.02, 0.03, 0.06, 0.10, 0.16, 0.24, 0.36, 0.55, 0.78, 1.00, 1.15, 1.50, 1.80, 1.95, 2.00, 1.95, 1.80, 1.50, 1.00, 0.50, 0.30, 0.14, 0.10];
 
+// ISA atmosphere helpers
+function isaDensity(alt) {
+  // alt in meters; returns kg/m3
+  const T0 = 288.15, L = 0.0065, g = 9.81, R = 287.05;
+  if (alt < 11000) {
+    const T = T0 - L * alt;
+    const p = 101325 * Math.pow(T / T0, g / (L * R));
+    return p / (R * T);
+  }
+  // stratosphere: constant T
+  const T11 = T0 - L * 11000;
+  const p11 = 101325 * Math.pow(T11 / T0, g / (L * R));
+  const rho11 = p11 / (R * T11);
+  return rho11 * Math.exp(-g * (alt - 11000) / (R * T11));
+}
+function isaSpeedOfSound(alt) {
+  const T0 = 288.15, L = 0.0065, gamma = 1.4, R = 287.05;
+  const T = alt < 11000 ? T0 - L * alt : T0 - L * 11000;
+  return Math.sqrt(gamma * R * Math.max(T, 216.65));
+}
+
 export const CONST = {
   g: 9.81,
-  mass: 25000,
-  S: 62,
-  c: 5.0,
-  b: 15.3,
-  Ixx: 70000,   // roll (about forward axis)
-  Iyy: 250000,  // pitch (about right axis)
-  Izz: 320000,  // yaw (about down axis)
-  Tmax: 290000,
-  Tidle: 20000,
-  Cm_de: 1.20,  // elevator pitch effectiveness
-  Cl_da: 0.085, // aileron roll effectiveness
-  Cn_dr: 0.090, // rudder yaw effectiveness
-  fcsGain: 18,  // fly-by-wire rate-tracking gain (1/s)
-  // Static pitch stability: nose-down moment as AoA grows above trim.
-  // Attached flow slope (per rad) and gentler post-stall slope (per rad).
-  Cm_alpha: -0.45,
-  Cm_post: -0.04,
-  alphaStallDeg: 35,
-  // Aerodynamic rate damping (per rad of nondimensional rate)
-  Cm_q: -35,
-  Cl_p: -1.0,
-  Cn_r: -0.8,
-  Cl_beta: -0.08, // dihedral effect
-  Cn_beta: 0.30,  // weathervane stability
-  alphaCritDeg: 35, // stall buffet starts here
+  dryMass: 17320,        // Su-35S base mass (kg), matches WT
+  fuelMax: 11500,        // internal fuel (kg)
+  S: 62.0,               // wing area (m2)
+  c: 5.0,                // MAC (m)
+  b: 15.3,               // span (m)
+  Ixx: 70000,
+  Iyy: 250000,
+  Izz: 320000,
+  TmaxDry: 2 * 137000,   // two AL-41F1S dry-ish total (N)
+  TmaxAB: 2 * 142200,    // with afterburner total (N)
+  Tidle: 2 * 20000,
+  Cm_de: 1.20,
+  Cl_da: 0.085,
+  Cn_dr: 0.090,
+  fcsGain: 22,
+  Cm_alpha: -0.55,
+  Cm_post: -0.12,
+  alphaStallDeg: 32,
+  Cm_q: -38,
+  Cl_p: -1.1,
+  Cn_r: -0.9,
+  Cl_beta: -0.09,
+  Cn_beta: 0.32,
+  alphaCritDeg: 30,
   maxNozzle: 15 * Math.PI / 180,
-  nozzleRate: 50 * Math.PI / 180, // rad/s
+  nozzleRate: 60 * Math.PI / 180,
   tvcLever: 4.2,
+  fuelSFC: 1.1e-5,       // kg per N per s (approx)
+  // control authority effective speeds (m/s) and power
+  effSpeed: 190,
+  effMin: 0.30,
+  effPower: 2.0,
+  // FBW limits
+  aoaLimit: 28 * Math.PI / 180,
+  aoaNeg: -16 * Math.PI / 180,
+  gLimit: 12,
+  mass: 25000,           // compat (updated at runtime via this.mass)
 };
 
 export class FlightModel {
-  constructor() {
-    this.reset();
-  }
+  constructor() { this.reset(); }
 
   reset() {
-    this.pos = [0, 0, -2000];      // altitude 2000 m
-    this.vel = [200, 0, 0];        // 200 m/s forward (level)
-    this.q = [1, 0, 0, 0];         // level, nose along world +x
-    this.omega = [0, 0, 0];        // roll, pitch, yaw rates in body (rad/s)
+    this.pos = [0, 0, -2000];
+    this.vel = [200, 0, 0];
+    this.q = [1, 0, 0, 0];
+    this.omega = [0, 0, 0];
     this.throttle = 0.7;
     this.tvcOn = false;
-    this.nozzlePitch = 0;          // rad, + = nose-up moment
-    this.nozzleYaw = 0;            // rad, + = yaw-right moment
+    this.nozzlePitch = 0;
+    this.nozzleYaw = 0;
     this.time = 0;
     this.buffet = 0;
-    this.tbl = { alpha: 0, beta: 0, V: 0, qbar: 0, CL: 0, CD: 0, thrust: 0 };
+    this.fuel = CONST.fuelMax;
+    this.engineOmega = 0.7; // 0..1 spool
+    this.mass = CONST.dryMass + this.fuel;
+    this.tbl = { alpha: 0, beta: 0, V: 0, qbar: 0, CL: 0, CD: 0, thrust: 0, mach: 0 };
   }
 
-  // inputs: { pitch, roll, yaw } each -1..1; pitch + = nose up; throttle 0..1; tvc bool
+  // inputs: { pitch, roll, yaw } each -1..1; throttle 0..1; tvc bool; rates optional
   step(dt, inp) {
     const C = CONST;
     const q = this.q;
     const vb = qrotInv(q, this.vel);
     const V = vlen(vb);
 
-    // Aerodynamic angles
-    const alpha = V > 1 ? Math.atan2(vb[2], vb[0]) : 0; // + nose up
-    const beta = V > 1 ? Math.asin(clamp(vb[1] / V, -1, 1)) : 0; // + nose right
-    const alphaDeg = alpha * 180 / Math.PI;
-    const absDeg = Math.abs(alphaDeg);
+    const alpha = V > 1 ? Math.atan2(vb[2], vb[0]) : 0;
+    const beta = V > 1 ? Math.asin(clamp(vb[1] / V, -1, 1)) : 0;
+    const alphaDeg = Math.abs(alpha) * 180 / Math.PI;
 
     const alt = Math.max(0, -this.pos[2]);
-    const rho = 1.225 * Math.exp(-alt / 8500);
+    const rho = isaDensity(alt);
+    const aSound = isaSpeedOfSound(alt);
+    const mach = aSound > 1 ? V / aSound : 0;
     const qbar = 0.5 * rho * V * V;
 
-    // Lift and drag from tables (attached + post-stall flat-plate blend)
     const sgn = alpha >= 0 ? 1 : -1;
-    const CL = sgn * table(A_DEG, CL_T, absDeg);
-    const CD = table(A_DEG, CD_T, absDeg);
+    const CL = sgn * table(A_DEG, CL_T, alphaDeg);
+    const CD = table(A_DEG, CD_T, alphaDeg);
 
-    // Natural pitch stability: nose-down with AoA in attached flow, gentler after stall
     const stallRad = C.alphaStallDeg * Math.PI / 180;
-    const Cm0 = absDeg <= C.alphaStallDeg
+    const Cm0 = alphaDeg <= C.alphaStallDeg
       ? C.Cm_alpha * alpha
       : sgn * (C.Cm_alpha * stallRad + C.Cm_post * (Math.abs(alpha) - stallRad));
 
-    // Control effectiveness drops as the wings and tail get blanketed
-    const eff = clamp((125 - absDeg) / 90, 0.25, 1);
-    // Aero rate damping also drops when the tail is in separated flow
-    const dampEff = clamp((120 - absDeg) / 85, 0.4, 1);
+    const effBase = clamp((125 - alphaDeg) / 90, 0.25, 1);
+    const dampEff = clamp((120 - alphaDeg) / 85, 0.35, 1);
+    // speed-dependent control authority (WT style)
+    const auth = V <= C.effSpeed ? 1 : Math.max(C.effMin, Math.pow(C.effSpeed / Math.max(V, 1), C.effPower));
+    const eff = effBase * auth;
 
     let pitch = clamp(inp.pitch || 0, -1, 1);
     let roll = clamp(inp.roll || 0, -1, 1);
     let yaw = clamp(inp.yaw || 0, -1, 1);
 
-    // Aerodynamic forces in body frame
     const vhat = V > 1 ? [vb[0] / V, vb[1] / V, vb[2] / V] : [1, 0, 0];
-    // Lift direction: perpendicular to velocity, toward body up (-z)
     let liftDir = cross(vhat, [0, 1, 0]);
     liftDir = vnorm([-liftDir[0], -liftDir[1], -liftDir[2]]);
     if (!isFinite(liftDir[0])) liftDir = [0, 0, -1];
@@ -157,15 +180,12 @@ export class FlightModel {
       -qS * CD * vhat[2] + qS * CL * liftDir[2],
     ];
 
-    // Aerodynamic moments in body frame (roll x, pitch y, yaw z)
     const qSc = qbar * C.S * C.c;
     const qSb = qbar * C.S * C.b;
     const rateScale = C.c / (2 * Math.max(V, 10));
     const yawRateScale = C.b / (2 * Math.max(V, 10));
 
-    // Fly-by-wire rate command: inp.rates = { roll, pitch, yaw } in body rad/s.
-    // The FCS trims out the natural moments and commands the surfaces to track
-    // the wanted body rates, so zero rate holds attitude and zero stick is trimmed.
+    // Fly-by-wire rate command
     if (inp.rates) {
       const rt = inp.rates;
       const K = C.fcsGain;
@@ -175,7 +195,13 @@ export class FlightModel {
       const dY = qSb * C.Cn_dr * eff;
       if (dP > 10) {
         const base = qSc * (Cm0 + C.Cm_q * dampEff * w[1] * rateScale);
-        pitch = clamp((C.Iyy * K * ((rt.pitch || 0) - w[1]) - base) / dP, -1, 1);
+        let cmd = (C.Iyy * K * ((rt.pitch || 0) - w[1]) - base) / dP;
+        // AoA limiter
+        const allowedUp = C.fcsGain * (C.aoaLimit - alpha);
+        const allowedDn = C.fcsGain * (C.aoaNeg - alpha);
+        if (cmd > allowedUp) cmd = allowedUp;
+        if (cmd < allowedDn) cmd = allowedDn;
+        pitch = clamp(cmd, -1, 1);
       } else pitch = 0;
       if (dR > 10) {
         const base = qSb * (C.Cl_beta * beta + C.Cl_p * dampEff * w[0] * yawRateScale);
@@ -185,16 +211,36 @@ export class FlightModel {
         const base = qSb * (C.Cn_beta * beta + C.Cn_r * dampEff * w[2] * yawRateScale);
         yaw = clamp((C.Izz * K * ((rt.yaw || 0) - w[2]) - base) / dY, -1, 1);
       } else yaw = 0;
+      // G limiter (approx): reduce pitch if normal load too high
+      const nLoad = (qS * CL) / (this.mass * C.g) + 1; // rough
+      if (nLoad > C.gLimit) {
+        pitch = Math.min(pitch, 0);
+      }
     }
 
     let tauPitch = qSc * (Cm0 + C.Cm_de * pitch * eff + C.Cm_q * dampEff * this.omega[1] * rateScale);
     let tauRoll = qSb * (C.Cl_beta * beta + C.Cl_da * roll * eff + C.Cl_p * dampEff * this.omega[0] * yawRateScale);
     let tauYaw = qSb * (C.Cn_beta * beta + C.Cn_dr * yaw * eff + C.Cn_r * dampEff * this.omega[2] * yawRateScale);
 
-    // Thrust + TVC
+    // Thrust + TVC (with spool and afterburner)
     this.throttle = clamp(inp.throttle !== undefined ? inp.throttle : this.throttle, 0, 1);
     this.tvcOn = !!inp.tvc;
-    const T = C.Tidle + this.throttle * (C.Tmax - C.Tidle);
+    // afterburner auto when throttle high
+    const ab = this.throttle > 0.88;
+    const thrTarget = this.throttle;
+    const tauSpool = 1.2;
+    this.engineOmega += (thrTarget - this.engineOmega) * (dt / tauSpool);
+    this.engineOmega = clamp(this.engineOmega, 0, 1);
+
+    // thrust derate by altitude and speed
+    const rhoRatio = rho / 1.225;
+    const speedFactor = 1 - 0.22 * clamp((V - 260) / 260, 0, 1);
+    let T = (C.Tidle + this.engineOmega * (C.TmaxDry - C.Tidle)) * rhoRatio * speedFactor;
+    if (ab && this.engineOmega > 0.85) {
+      const abBlend = clamp((this.engineOmega - 0.85) / 0.15, 0, 1);
+      T = T + abBlend * (C.TmaxAB - C.TmaxDry) * rhoRatio * speedFactor;
+    }
+    if (this.fuel <= 0) T = C.Tidle;
 
     const cmdPitch = this.tvcOn ? pitch * C.maxNozzle : 0;
     const cmdYaw = this.tvcOn ? yaw * C.maxNozzle : 0;
@@ -202,7 +248,6 @@ export class FlightModel {
     this.nozzlePitch += clamp(cmdPitch - this.nozzlePitch, -maxStep, maxStep);
     this.nozzleYaw += clamp(cmdYaw - this.nozzleYaw, -maxStep, maxStep);
 
-    // TVC torque scales with thrust (zero throttle => almost no authority)
     const tvcP = C.tvcLever * T * Math.sin(this.nozzlePitch);
     const tvcY = C.tvcLever * T * Math.sin(this.nozzleYaw);
     tauPitch += tvcP;
@@ -210,18 +255,17 @@ export class FlightModel {
 
     const F_thrust = [T, 0, 0];
 
-    // Stall buffet & asymmetric departure above critical AoA
+    // Stall buffet & asymmetric departure
     this.buffet = 0;
-    if (absDeg > C.alphaCritDeg && V > 8) {
-      const over = (absDeg - C.alphaCritDeg) / 55;
+    if (alphaDeg > C.alphaCritDeg && V > 8) {
+      const over = (alphaDeg - C.alphaCritDeg) / 55;
       this.buffet = clamp(over, 0, 1);
-      // Mild asymmetric wing rock / yaw wobble above stall (unsteady flow separation)
       const wob = Math.sin(this.time * 7.3 + beta * 5) * 0.6 + Math.sin(this.time * 2.1) * 0.4;
-      tauRoll += qSb * 0.010 * over * (beta * 6 + wob);
-      tauYaw += qSb * 0.004 * over * (beta * 4 + wob * 0.5);
+      tauRoll += qSb * 0.012 * over * (beta * 6 + wob);
+      tauYaw += qSb * 0.005 * over * (beta * 4 + wob * 0.5);
     }
 
-    // Total moments -> angular acceleration (Euler's equations, diagonal inertia)
+    // Euler equations
     const I = [C.Ixx, C.Iyy, C.Izz];
     const tau = [tauRoll, tauPitch, tauYaw];
     const w = this.omega;
@@ -231,14 +275,14 @@ export class FlightModel {
       w[i] += ((tau[i] - gyro[i]) / I[i]) * dt;
     }
 
-    // Quaternion attitude update: q += 0.5 * q * (0, omega) * dt
+    // Quaternion update
     const dq = qmul(q, [0, w[0], w[1], w[2]]);
     this.q = qnorm([q[0] + 0.5 * dq[0] * dt, q[1] + 0.5 * dq[1] * dt, q[2] + 0.5 * dq[2] * dt, q[3] + 0.5 * dq[3] * dt]);
 
-    // Linear motion (world) : aero + thrust rotated to world, plus gravity
+    // Linear motion
     const F_body = [F_aero[0] + F_thrust[0], F_aero[1], F_aero[2]];
     const F_world = qrot(this.q, F_body);
-    const m = C.mass;
+    const m = this.mass;
     this.vel[0] += (F_world[0] / m) * dt;
     this.vel[1] += (F_world[1] / m) * dt;
     this.vel[2] += (F_world[2] / m + C.g) * dt;
@@ -246,20 +290,23 @@ export class FlightModel {
     this.pos[1] += this.vel[1] * dt;
     this.pos[2] += this.vel[2] * dt;
 
-    // Soft floor
+    // fuel burn
+    this.fuel -= T * C.fuelSFC * dt;
+    if (this.fuel < 0) this.fuel = 0;
+    this.mass = C.dryMass + this.fuel;
+
+    // floor
     if (this.pos[2] > 0) { this.pos[2] = 0; if (this.vel[2] > 0) this.vel[2] = 0; }
     this.time += dt;
 
-    this.tbl = { alpha, beta, V, qbar, CL, CD, thrust: T };
+    this.tbl = { alpha, beta, V, qbar, CL, CD, thrust: T, mach };
   }
 
   telemetry() {
     const q = this.q;
-    // Body forward vector in world
     const fwd = qrot(q, [1, 0, 0]);
     const up = qrot(q, [0, 0, -1]);
-    const pitchDeg = Math.asin(clamp(-fwd[2], -1, 1)) * 180 / Math.PI; // nose up positive
-    // Roll: angle of body right/up relative to horizontal
+    const pitchDeg = Math.asin(clamp(-fwd[2], -1, 1)) * 180 / Math.PI;
     const right = qrot(q, [0, 1, 0]);
     const rollDeg = Math.atan2(right[2], -up[2]) * 180 / Math.PI;
     const alphaDeg = this.tbl.alpha * 180 / Math.PI;
@@ -271,6 +318,7 @@ export class FlightModel {
       tvc: this.tvcOn,
       nozzlePitchDeg: this.nozzlePitch * 180 / Math.PI,
       buffet: this.buffet,
+      fuel: this.fuel,
       q: q.slice(), omega: this.omega.slice(),
     };
   }

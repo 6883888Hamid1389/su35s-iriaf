@@ -393,7 +393,7 @@ function controlRates(sx, sy) {
   if (Math.abs(sy) > 0.05) {
     qDes = clamp(sy, -1, 1) * CTRL.PITCH_MAX;
   } else {
-    const W = CONST.mass * CONST.g;
+    const W = (model.mass || CONST.dryMass) * CONST.g;
     const qS = Math.max((model.tbl.qbar || 0) * CONST.S, 1);
     const nDes = 1 / Math.max(Math.abs(Math.cos(bank)), 0.09);
     let aReq = alphaForCL(nDes * W / qS);
