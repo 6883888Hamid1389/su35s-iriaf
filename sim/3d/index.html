@@ -116,6 +116,7 @@
   برای گردش پیوسته، دایره را تا لبهٔ صفحه بکش؛ دوربین آرام پشت جنگنده می‌چرخد.<br>
   دوربین در اوج، شیرجه، عمودی و لوپ هم کامل پشت جنگنده می‌ماند.<br>
   دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
+  گاز بالای ۸۰٪ پس‌سوز را روشن می‌کند و شعلهٔ موتور دیده می‌شود. با TVC روشن، نازل‌ها همراه فرمان خم می‌شوند.<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
@@ -254,6 +255,144 @@ scene.add(fill);
   }
 }
 
+// --- TVC nozzles + afterburner flames ----------------------------------------
+// The reference model is one airframe mesh (no separate nozzle nodes), so each
+// nozzle is animated by rotating its own vertices around the engine gimbal.
+// Coordinates below are aircraft-local (x left, y up, z forward, metres), the
+// same frame as planeGroup; they were measured from the model geometry.
+const NOZ = [
+  { side: 1,  cx: 1.19,  cy: -0.155, zPivot: -5.40, zExit: -6.10, idx: null, p: 0, y: 0, anchor: null, flame: null },
+  { side: -1, cx: -1.19, cy: -0.155, zPivot: -5.40, zExit: -6.10, idx: null, p: 0, y: 0, anchor: null, flame: null },
+];
+const noz = { ready: false, pos: null, nor: null, basePos: null, baseNor: null };
+const flames = { ready: false };
+
+function setupNozzles(airframe) {
+  // Bake the GLB node matrix into the geometry (planeGroup local frame).
+  airframe.updateMatrix();
+  airframe.geometry.applyMatrix4(airframe.matrix);
+  airframe.position.set(0, 0, 0); airframe.quaternion.identity(); airframe.scale.set(1, 1, 1);
+  airframe.updateMatrix();
+  const pos = airframe.geometry.attributes.position, nor = airframe.geometry.attributes.normal;
+  const bp = new Float32Array(pos.count * 3), bn = new Float32Array(nor.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const k = i * 3;
+    bp[k] = pos.getX(i); bp[k + 1] = pos.getY(i); bp[k + 2] = pos.getZ(i);
+    bn[k] = nor.getX(i); bn[k + 1] = nor.getY(i); bn[k + 2] = nor.getZ(i);
+  }
+  for (const n of NOZ) {
+    const ids = [];
+    for (let i = 0; i < pos.count; i++) {
+      const k = i * 3, x = bp[k], y = bp[k + 1], z = bp[k + 2];
+      if (z < -6.35 || z > -5.33) continue;
+      if (x * n.side < 0.5) continue;
+      if (Math.hypot(x - n.cx, y - n.cy) > 0.70) continue;
+      ids.push(i);
+    }
+    n.idx = ids;
+  }
+  noz.ready = true; noz.pos = pos; noz.nor = nor; noz.basePos = bp; noz.baseNor = bn;
+}
+
+function updateNozzles() {
+  if (!noz.ready) return;
+  const nz = model.nozzle;                 // rad, from the physics TVC model
+  let changed = false;
+  for (const n of NOZ) {
+    const p = n.side > 0 ? nz.pL : nz.pR;
+    const y = n.side > 0 ? nz.yL : nz.yR;
+    if (Math.abs(p - n.p) < 1e-4 && Math.abs(y - n.y) < 1e-4) continue;
+    n.p = p; n.y = y; changed = true;
+    const cp = Math.cos(p), sp = Math.sin(p);
+    const a = Math.asin(clamp(Math.sin(y) / Math.max(cp, 0.2), -1, 1));
+    const ca = Math.cos(a), sa = Math.sin(a);
+    // Rotate the nozzle vertices around the gimbal: R = Ry(a) * Rx(p).
+    const P = noz.pos.array, N = noz.nor.array, bp = noz.basePos, bn = noz.baseNor;
+    const px = n.cx, py = n.cy, pz = n.zPivot;
+    for (const i of n.idx) {
+      const k = i * 3;
+      const rx = bp[k] - px, ry = bp[k + 1] - py, rz = bp[k + 2] - pz;
+      const ry1 = ry * cp - rz * sp, rz1 = ry * sp + rz * cp;
+      P[k] = px + rx * ca + rz1 * sa; P[k + 1] = py + ry1; P[k + 2] = pz - rx * sa + rz1 * ca;
+      const nx = bn[k], ny = bn[k + 1], nzv = bn[k + 2];
+      const ny1 = ny * cp - nzv * sp, nz1 = ny * sp + nzv * cp;
+      N[k] = nx * ca + nz1 * sa; N[k + 1] = ny1; N[k + 2] = -nx * sa + nz1 * ca;
+    }
+    if (n.anchor) n.anchor.rotation.set(p, a, 0);
+  }
+  if (changed) { noz.pos.needsUpdate = true; noz.nor.needsUpdate = true; }
+}
+
+// Additive glow flame: brightness fades from the nozzle exit to the tip.
+function flameMaterial(hot, cool) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
+    uniforms: { inten: { value: 0 }, cHot: { value: new THREE.Color(hot) }, cCool: { value: new THREE.Color(cool) } },
+    vertexShader: 'varying float vD; void main(){ vD = -position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform float inten; uniform vec3 cHot; uniform vec3 cCool; varying float vD; void main(){ float d = 1.0 - clamp(vD, 0.0, 1.0); float a = pow(d, 1.6) * inten; vec3 col = mix(cCool, cHot, pow(d, 3.0)); gl_FragColor = vec4(col * a, a); }',
+  });
+}
+function flameGlowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,250,235,1)');
+  grd.addColorStop(0.22, 'rgba(255,195,110,0.85)');
+  grd.addColorStop(0.55, 'rgba(255,120,40,0.30)');
+  grd.addColorStop(1, 'rgba(255,90,20,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function setupFlames() {
+  const tex = flameGlowTexture();
+  const outerGeo = new THREE.CylinderGeometry(0.07, 0.40, 1, 14, 1, true);
+  outerGeo.rotateX(-Math.PI / 2); outerGeo.translate(0, 0, -0.5);   // exit at z=0, tip at z=-1
+  const innerGeo = new THREE.CylinderGeometry(0.03, 0.24, 1, 12, 1, true);
+  innerGeo.rotateX(-Math.PI / 2); innerGeo.translate(0, 0, -0.5);
+  for (const n of NOZ) {
+    const anchor = new THREE.Group();
+    anchor.position.set(n.cx, n.cy, n.zPivot);
+    anchor.rotation.order = 'YXZ';
+    planeGroup.add(anchor);
+    n.anchor = anchor;
+    const mOuter = flameMaterial(0xffc066, 0xff5a1a);
+    const mInner = flameMaterial(0xd8ecff, 0x4f86ff);
+    const outer = new THREE.Mesh(outerGeo, mOuter), inner = new THREE.Mesh(innerGeo, mInner);
+    const zE = n.zExit - n.zPivot;
+    outer.position.z = zE; inner.position.z = zE;
+    outer.renderOrder = 4; inner.renderOrder = 5;
+    outer.frustumCulled = false; inner.frustumCulled = false;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex, color: 0xffc080, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0,
+    }));
+    glow.position.z = zE; glow.scale.set(1.3, 1.3, 1); glow.renderOrder = 6; glow.visible = false;
+    anchor.add(outer, inner, glow);
+    n.flame = { outer, inner, mOuter, mInner, glow, phase: n.side > 0 ? 0 : 2.1 };
+  }
+  flames.ready = true;
+}
+function updateFlames(T) {
+  if (!flames.ready) return;
+  const t = model.time;
+  for (const n of NOZ) {
+    const lvl = clamp((n.side > 0 ? T.abL : T.abR) || 0, 0, 1);
+    const f = n.flame;
+    const on = lvl > 0.02;
+    f.outer.visible = f.inner.visible = f.glow.visible = on;
+    if (!on) continue;
+    const fl = 1 + 0.055 * Math.sin(t * 53 + f.phase) + 0.035 * Math.sin(t * 97 + f.phase * 1.7);
+    const len = 0.55 + 0.45 * lvl;            // fraction of full afterburner plume length
+    const r = 0.85 + 0.15 * lvl;
+    f.outer.scale.set(r, r, 3.4 * len * fl);
+    f.inner.scale.set(0.9, 0.9, 1.7 * len * fl);
+    f.mOuter.uniforms.inten.value = 0.55 + 0.45 * lvl;
+    f.mInner.uniforms.inten.value = 0.5 + 0.5 * lvl;
+    f.glow.material.opacity = (0.55 + 0.45 * lvl) * (0.9 + 0.1 * fl);
+    const gs = (1.0 + 0.7 * lvl) * (0.95 + 0.05 * fl);
+    f.glow.scale.set(gs, gs, 1);
+  }
+}
+
 // Aircraft model
 const planeGroup = new THREE.Group();
 scene.add(planeGroup);
@@ -290,6 +429,10 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
       }
     });
     planeGroup.add(m);
+    let airframe = null;
+    m.traverse((o) => { if (o.isMesh && o.name === 'Airframe') airframe = o; });
+    if (airframe) setupNozzles(airframe);
+    setupFlames();
     modelReady = true;
     document.getElementById('loading').style.display = 'none';
   })
@@ -789,6 +932,8 @@ function frame(now) {
   const T = model.telemetry();
   updatePlaneTransform();
   placeCamera();
+  updateNozzles();
+  updateFlames(T);
   updateNoseRing();
   updateStick(s);
   renderer.render(scene, camera);
@@ -818,6 +963,7 @@ window.__sim3d = {
   model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, screenSteer, stickState, readInputs, computeTargetDir,
   stick, nose, centerStick,
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
+  NOZ, noz, flames,
 };
 </script>
 </body>

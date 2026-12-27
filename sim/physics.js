@@ -107,8 +107,8 @@ export const CONST = {
   Tidle: 7000,           // [EST] idle thrust per engine (N)
   spoolUpTau: 1.25,      // [EST] spool-up time constant (s)
   spoolDownTau: 2.1,     // [EST] spool-down time constant (s)
-  abThrottle: 0.88,      // [EST] throttle threshold for afterburner
-  abSpool: 0.85,         // [EST] spool threshold for afterburner
+  abThrottle: 0.80,      // [EST] throttle threshold for afterburner (lights above 80% throttle)
+  abSpool: 0.75,         // [EST] spool threshold for afterburner
   sfcDry: 2.2e-5,        // [EST] kg/(N s), ~0.78 lb/lbf/hr
   sfcAB: 5.8e-5,         // [EST] kg/(N s), ~2.05 lb/lbf/hr
   idleRpm: 60,           // [EST] N2 % at idle
@@ -530,7 +530,7 @@ export class FlightModel {
     this.tbl = {
       alpha, beta, V, qbar, CL, CD, CY, thrust: T, mach, gLoad, ias, vs, wind, ge: geH,
       alphaDeg, betaDeg: beta * 180 / Math.PI, rho, aSound, qS,
-      TL, TR, abLevel, iasKmh: ias * 3.6,
+      TL, TR, abL: engL.ab, abR: engR.ab, abLevel, iasKmh: ias * 3.6,
       // surface deflections (for tests / debugging)
       surf: { pitch, roll, yaw },
       // internal moments (coefficients / N m) for tests
@@ -598,6 +598,7 @@ export class FlightModel {
       rpm: 0.5 * (this.engineL.rpm + this.engineR.rpm),
       afterburner: (T.abLevel || 0) > 0.02,
       abLevel: T.abLevel || 0,
+      abL: T.abL || 0, abR: T.abR || 0,
       thrust: T.thrust || 0,
       thrustL: T.TL || 0, thrustR: T.TR || 0,
       aoaStall: alphaDeg > CONST.alphaStallDeg,
