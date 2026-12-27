@@ -108,6 +108,7 @@
   <div class="row">
     <button id="modeBtn">حالت: هدایت</button>
     <button id="tvcBtn">TVC: خاموش</button>
+    <button id="cobraBtn">کبرا خودکار</button>
     <button id="resetBtn">ریست</button>
   </div>
 </div>
@@ -408,7 +409,39 @@ function controlRates(sx, sy) {
   return { roll: pDes, pitch: qDes, yaw: 0 };
 }
 
+// --- Auto Cobra maneuver ---
+let cobraActive = false;
+let cobraStart = 0;
+let cobraPrevMode = 'assist';
+function startCobra() {
+  cobraPrevMode = input.mode;
+  input.mode = 'direct';
+  input.tvc = true;
+  refreshTvcBtn();
+  input.throttle = 1;
+  thrSlider.value = 100; thrLabel.textContent = '100';
+  cobraActive = true;
+  cobraStart = performance.now() / 1000;
+  refreshMode();
+}
+document.getElementById('cobraBtn').onclick = startCobra;
+
 function stickState() {
+  if (cobraActive) {
+    const now = performance.now() / 1000;
+    const t = now - cobraStart;
+    let sy = 0;
+    if (t < 0.45) sy = 1.0;        // pull up
+    else if (t < 0.95) sy = -0.7;  // push to stop rotation
+    else if (t < 2.1) sy = -0.15;  // hold nose up briefly
+    else {
+      cobraActive = false;
+      input.mode = cobraPrevMode;
+      refreshMode();
+      sy = 0;
+    }
+    return { sx: 0, sy: clamp(sy, -1, 1) };
+  }
   let sx = 0, sy = 0;
   if (input.dragging) { const r = STICK_R(); sx += clamp(input.dx / r, -1, 1); sy += clamp(-input.dy / r, -1, 1); }
   if (input.dp.right) sx += 1;
@@ -484,22 +517,15 @@ function updatePlaneTransform() {
 
 // Chase camera: behind the aircraft, fast smooth follow.
 // Camera looks along the aircraft nose direction, so the screen center = nose direction.
-const CAM_BACK = 32, CAM_UP = 5.0, CAM_K = 6.5;
+const CAM_BACK = 32, CAM_UP = 8.0;
 function updateCamera(dt) {
-  // Desired chase orientation follows the aircraft (nose + up) with a soft lag.
-  qTarget.copy(qPlane);
-  if (!camInit) { qCam.copy(qTarget); camInit = true; }
-  else {
-    const k = 1 - Math.exp(-CAM_K * dt);
-    qCam.slerp(qTarget, k);
-  }
-  // Position: behind and above in camera frame, rigid to the lagged orientation (no bounce).
-  camPos.set(0, CAM_UP, -CAM_BACK).applyQuaternion(qCam).add(vPos);
-  lookAt.set(0, 0, 1).applyQuaternion(qCam);
-  lookAt.multiplyScalar(100).add(camPos);
+  // Fixed world orientation: camera does not roll/pitch with the aircraft,
+  // so the aircraft can show full 360 deg rotations in view.
+  const yaw = Math.atan2(vFwd.x, vFwd.z);
+  camPos.set(vPos.x - Math.sin(yaw) * CAM_BACK, vPos.y + CAM_UP, vPos.z - Math.cos(yaw) * CAM_BACK);
   camera.position.copy(camPos);
-  camera.up.set(0, 1, 0).applyQuaternion(qCam);
-  camera.lookAt(lookAt);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(vPos);
 }
 
 function resize() {
