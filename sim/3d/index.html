@@ -55,18 +55,23 @@
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     font-size: 14px; color: #cfe2f3; background: rgba(10,18,28,.55); pointer-events: none;
   }
-  #reticle {
-    position: fixed; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px;
-    border-radius: 50%; border: 2px solid rgba(125,232,255,.9); pointer-events: none;
-    box-shadow: 0 0 12px rgba(80,200,255,.4), inset 0 0 10px rgba(80,200,255,.2);
-    will-change: transform; box-sizing: border-box;
+  #stick {
+    position: fixed; left: 0; top: 0; width: 58px; height: 58px; margin: -29px 0 0 -29px;
+    border-radius: 50%; border: 2px solid rgba(125,232,255,.95); pointer-events: none;
+    box-shadow: 0 0 14px rgba(80,200,255,.45), inset 0 0 10px rgba(80,200,255,.22);
+    will-change: transform; box-sizing: border-box; display: none;
   }
-  #reticle::before {
-    content: ''; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
-    margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(125,232,255,.9);
+  #stick::before {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
+    margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(125,232,255,.95);
   }
-  #reticle.direct { border-color: rgba(255,190,95,.95); box-shadow: 0 0 12px rgba(255,170,60,.45), inset 0 0 10px rgba(255,170,60,.22); }
-  #reticle.direct::before { background: rgba(255,190,95,.95); }
+  #perf {
+    position: fixed; left: 6px; top: 44%; transform: translateY(-50%);
+    background: rgba(10,18,28,.62); border: 1px solid rgba(130,180,220,.2);
+    border-radius: 8px; padding: 4px 7px; font-size: 10px; line-height: 1.5;
+    direction: ltr; text-align: left; pointer-events: none; white-space: nowrap;
+  }
+  #perf b { color: #9fd0f0; font-weight: bold; }
   @media (max-width: 640px) {
     #hud { top: 6px; right: 6px; font-size: 9px; line-height: 1.45; padding: 6px 7px; max-width: 58vw; min-width: 0; box-sizing: border-box; }
     #hint { top: 6px; left: 6px; font-size: 8px; line-height: 1.45; padding: 5px 6px; max-width: 112px; opacity: .82; }
@@ -76,7 +81,12 @@
 <body>
 <canvas id="cv"></canvas>
 <div id="loading">در حال بارگذاری سوخو ۳۵…</div>
-<div id="reticle"></div>
+<div id="stick"></div>
+<div id="perf">
+  <div>FPS <b id="perfFps">—</b></div>
+  <div>frame <b id="perfFrame">—</b> ms</div>
+  <div>phys <b id="perfStep">—</b> ms/step</div>
+</div>
 
 <div id="hud">
   <div><b>Su-35S — سه‌بعدی</b></div>
@@ -93,10 +103,10 @@
 </div>
 
 <div id="hint">
-  دایره = اهرم کنترل. انگشت را بکش:<br>
-  راست/چپ = رول پیوسته، بالا = کشیدن، پایین = شیرجه، مورب = ترکیبی.<br>
-  دکمهٔ حالت: مربی (کمک ملایم) ← واقع‌گرایانه ← شبیه‌ساز (سکان مستقیم).<br>
-  در شبیه‌ساز هیچ محدودیت زاویه‌ای نیست؛ رها کردن = نگه‌داشتن وضعیت.<br>
+  دایره را با انگشت روی صفحه بکش:<br>
+  هر جا دایره برود جنگنده همان مسیر را دنبال می‌کند؛ مرکز = مستقیم، لبهٔ صفحه = بیشترین چرخش.<br>
+  در لبهٔ صفحه دوربین آرام در همان مسیر می‌چرخد؛ رها کردن = ادامهٔ مسیر فعلی.<br>
+  دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
@@ -126,6 +136,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js';
 import { FlightModel, CONST, clamp, qrot } from '../physics.js';
+import { pursuitRates } from '../pursuit.js';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -284,35 +295,48 @@ const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
 // --- Controls ---
-// Floating relative stick: drag anywhere on the canvas. Drag offset = stick deflection;
-// release = stick centred. The circle on screen is the stick handle.
+// The touch circle is a movable pointer, not a fixed centre stick. Touch anywhere on
+// the canvas: the circle appears under the finger and follows it. The circle position
+// relative to the screen centre gives the steering direction (centre = straight, screen
+// edge = full). Holding the circle at the edge keeps the view turning along that path.
+// The fighter chases the circle direction; the camera follows it slowly.
 const input = {
-  dragging: false, ax: 0, ay: 0, dx: 0, dy: 0,
+  touch: { active: false, id: null, x: 0, y: 0 },
   dp: { up: false, down: false, left: false, right: false },
   throttle: 0.7, tvc: false, mode: 'instructor',
 };
+const steer = { sx: 0, sy: 0 };
 const MODE_ORDER = ['sim', 'realistic', 'instructor'];
 const MODE_BTN = { sim: 'حالت: شبیه‌ساز', realistic: 'حالت: واقع‌گرایانه', instructor: 'حالت: مربی' };
-const MODE_HUD = { sim: 'شبیه‌ساز (سکان مستقیم)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
+const MODE_HUD = { sim: 'شبیه‌ساز (مانور آزاد)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
 function cycleMode() {
   const i = MODE_ORDER.indexOf(input.mode);
   input.mode = MODE_ORDER[(i + 1) % MODE_ORDER.length];
   refreshMode();
 }
-const STICK_R = () => Math.min(window.innerWidth, window.innerHeight) * 0.16;
-
+function clampScreen(x, y) {
+  const r = 30;
+  return [clamp(x, r, Math.max(r, window.innerWidth - r)), clamp(y, r, Math.max(r, window.innerHeight - r))];
+}
 cv.addEventListener('pointerdown', (e) => {
-  input.dragging = true; input.ax = e.clientX; input.ay = e.clientY; input.dx = 0; input.dy = 0;
+  if (input.touch.active) return;
+  input.touch.active = true; input.touch.id = e.pointerId;
+  const p = clampScreen(e.clientX, e.clientY);
+  input.touch.x = p[0]; input.touch.y = p[1];
   cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', (e) => {
-  if (!input.dragging) return;
-  input.dx = e.clientX - input.ax; input.dy = e.clientY - input.ay;
+  if (!input.touch.active || e.pointerId !== input.touch.id) return;
+  const p = clampScreen(e.clientX, e.clientY);
+  input.touch.x = p[0]; input.touch.y = p[1];
 });
-function endDrag() { input.dragging = false; input.dx = 0; input.dy = 0; }
-cv.addEventListener('pointerup', endDrag);
-cv.addEventListener('pointercancel', endDrag);
-cv.addEventListener('lostpointercapture', endDrag);
+function endTouch(e) {
+  if (e && input.touch.active && e.pointerId !== undefined && e.pointerId !== input.touch.id) return;
+  input.touch.active = false; input.touch.id = null;
+}
+cv.addEventListener('pointerup', endTouch);
+cv.addEventListener('pointercancel', endTouch);
+cv.addEventListener('lostpointercapture', endTouch);
 
 document.querySelectorAll('#dpad button').forEach((b) => {
   const k = b.dataset.k;
@@ -343,13 +367,13 @@ function refreshMode() {
   modeBtn.textContent = MODE_BTN[input.mode] || MODE_BTN.instructor;
   modeBtn.classList.toggle('on', sim);
   modeHud.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
-  reticle.classList.toggle('direct', sim);
 }
 modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
   if (cobraActive) endCobra();
-  model.reset(); endDrag(); camInit = false;
+  model.reset(); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false;
+  stickEl.style.display = 'none';
   setThrottleUI(0.7);
 };
 
@@ -367,54 +391,17 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => { keys[e.key] = false; });
 
-// --- Assisted FCS ("هدایت"): rate command with bank-to-turn, AoA limiter, auto-level on release ---
+// --- Assisted FCS ("هدایت"): the fighter chases the circle direction ---
 const DEG = Math.PI / 180;
-const CTRL = {
-  // Rate limits for FBW modes. These are handling qualities, not attitude limits.
-  ROLL_MAX: 2.2,          // rad/s (~126 deg/s)
-  PITCH_MAX: 0.35,        // rad/s (~20 deg/s), sustainable ~8G at 720 km/h
-  YAW_MAX: 0.35,          // rad/s
-  SOFT_ROLL_GAIN: 0.45,   // instructor gentle wing-level
-  SOFT_PITCH_GAIN: 0.35,  // instructor gentle pitch-level
-  SOFT_RATE_MAX: 0.16,    // rad/s cap for auto-level (gentle)
+// Bank-to-turn pursuit settings per mode. The mode only changes how hard the
+// fighter may maneuver (load/AoA/roll limits); no attitude limit is applied, so
+// rotations stay unlimited. The fighter rolls its lift vector toward the circle
+// direction and pulls as needed.
+const STEER = {
+  sim:        { kTurn: 2.2, nMax: 11.5, alphaMax: 30 * DEG, rollMax: 3.4, pitchMax: 0.70, kRoll: 4.2, kPitch: 3.4, yawMax: 0.50 },
+  realistic:  { kTurn: 1.6, nMax: 9.5,  alphaMax: 27 * DEG, rollMax: 2.6, pitchMax: 0.55, kRoll: 3.5, kPitch: 2.8, yawMax: 0.40 },
+  instructor: { kTurn: 1.1, nMax: 7.0,  alphaMax: 24 * DEG, rollMax: 1.8, pitchMax: 0.40, kRoll: 3.0, kPitch: 2.2, yawMax: 0.35 },
 };
-function wrapPi(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
-function bankOf(q) { return Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2])); }
-function pitchAttOf(q) { const f = qrot(q, [1, 0, 0]); return Math.asin(clamp(-f[2], -1, 1)); }
-function gammaOf() { const v = model.vel; const l = Math.hypot(v[0], v[1], v[2]) || 1; return Math.asin(clamp(-v[2] / l, -1, 1)); }
-// AoA (rad) needed for a lift coefficient (inverse of CL_T, attached flow part)
-function alphaForCL(cl) {
-  if (cl <= 0) return 0;
-  if (cl <= 0.92) return cl * (10 / 0.92) * DEG;
-  return (10 + (cl - 0.92) * 19.2) * DEG;
-}
-// Stick (sx: +right, sy: +pull) -> desired body rates (rad/s) for FBW modes.
-// No attitude limit is ever applied: repeated rolls and loops can continue forever.
-function controlRates(sx, sy, mode, yawIn) {
-  const q = model.q;
-  const bank = bankOf(q);
-  const pitchAtt = pitchAttOf(q);
-  const mag = Math.pow(Math.min(Math.abs(sx), 1), 0.6);
-  let pDes, qDes;
-  const assist = mode === 'instructor';
-  if (Math.abs(sx) > 0.05) {
-    pDes = Math.sign(sx) * mag * CTRL.ROLL_MAX;
-  } else if (assist) {
-    // gentle wing leveling only; pilot input always overrides
-    pDes = clamp(-CTRL.SOFT_ROLL_GAIN * wrapPi(bank), -CTRL.SOFT_RATE_MAX, CTRL.SOFT_RATE_MAX);
-  } else {
-    pDes = 0; // realistic: hold current bank on release
-  }
-  if (Math.abs(sy) > 0.05) {
-    qDes = clamp(sy, -1, 1) * CTRL.PITCH_MAX;
-  } else if (assist) {
-    // gentle pitch leveling toward horizon attitude; never a hard AoA limiter
-    qDes = clamp(-CTRL.SOFT_PITCH_GAIN * pitchAtt, -CTRL.SOFT_RATE_MAX, CTRL.SOFT_RATE_MAX);
-  } else {
-    qDes = 0; // realistic: hold current attitude on release
-  }
-  return { roll: pDes, pitch: qDes, yaw: clamp(yawIn || 0, -1, 1) * CTRL.YAW_MAX };
-}
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
 let cobraActive = false;
@@ -443,6 +430,32 @@ function startCobra() {
 }
 document.getElementById('cobraBtn').onclick = startCobra;
 
+// Steering vector in screen space: sx = +right, sy = +up, in [-1, 1].
+// Comes from the touch circle position vs screen centre, or from dpad/keyboard.
+function screenSteer() {
+  let sx = 0, sy = 0;
+  if (input.touch.active) {
+    // Edge of the screen (inside the 30 px circle margin) = full deflection.
+    const pad = 30;
+    const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
+    sx += (input.touch.x - cx) / Math.max(cx - pad, 1);
+    sy += -(input.touch.y - cy) / Math.max(cy - pad, 1);
+  }
+  if (input.dp.right) sx += 1;
+  if (input.dp.left) sx -= 1;
+  if (input.dp.up) sy += 1;
+  if (input.dp.down) sy -= 1;
+  if (keys['ArrowRight']) sx += 1;
+  if (keys['ArrowLeft']) sx -= 1;
+  if (keys['ArrowUp']) sy += 1;
+  if (keys['ArrowDown']) sy -= 1;
+  sx = clamp(sx, -1, 1); sy = clamp(sy, -1, 1);
+  // Small dead zone so a finger held near the screen centre flies straight.
+  if (Math.abs(sx) < 0.06) sx = 0;
+  if (Math.abs(sy) < 0.06) sy = 0;
+  return { sx, sy };
+}
+
 function stickState() {
   if (cobraActive) {
     const now = performance.now() / 1000;
@@ -465,29 +478,25 @@ function stickState() {
     }
     return { sx: 0, sy: clamp(sy, -1, 1) };
   }
-  let sx = 0, sy = 0;
-  if (input.dragging) { const r = STICK_R(); sx += clamp(input.dx / r, -1, 1); sy += clamp(-input.dy / r, -1, 1); }
-  if (input.dp.right) sx += 1;
-  if (input.dp.left) sx -= 1;
-  if (input.dp.up) sy += 1;
-  if (input.dp.down) sy -= 1;
-  if (keys['ArrowRight']) sx += 1;
-  if (keys['ArrowLeft']) sx -= 1;
-  if (keys['ArrowUp']) sy += 1;
-  if (keys['ArrowDown']) sy -= 1;
-  return { sx: clamp(sx, -1, 1), sy: clamp(sy, -1, 1) };
+  return screenSteer();
 }
 
-function readInputs(s) {
+function readInputs(s, targetPhys) {
   const base = { throttle: input.throttle, tvc: input.tvc };
   let yaw = 0;
   if (keys['q'] || keys['Q']) yaw -= 1;
   if (keys['e'] || keys['E']) yaw += 1;
-  if (input.mode === 'sim') {
-    // Simulator: direct surface commands, no artificial attitude/AoA limit.
+  if (cobraActive) {
+    // Auto Cobra needs direct surface commands: full aft stick with TVC and AB.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
-  return Object.assign({ rates: controlRates(s.sx, s.sy, input.mode, yaw) }, base);
+  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1) }, STEER[input.mode] || STEER.instructor);
+  const T = model.telemetry();
+  const rates = pursuitRates({
+    vel: model.vel, q: model.q, omega: model.omega, alpha: T.alphaDeg * DEG,
+    mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
+  }, targetPhys, cfg);
+  return Object.assign({ rates }, base);
 }
 
 // --- HUD ---
@@ -520,13 +529,14 @@ function updateHud(T) {
   els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
   if (T.alphaDeg > 34) { els.status.textContent = 'استال / مانور بالا'; els.status.className = 'warn'; }
   else if (T.overG) { els.status.textContent = 'بار بالا (G)'; els.status.className = 'warn'; }
-  else { els.status.textContent = input.mode === 'sim' ? 'کنترل مستقیم' : (input.mode === 'realistic' ? 'پرواز واقع‌گرایانه' : 'پرواز عادی'); els.status.className = 'ok'; }
+  else { els.status.textContent = input.mode === 'sim' ? 'مانور آزاد' : (input.mode === 'realistic' ? 'پرواز واقع‌گرایانه' : 'پرواز عادی'); els.status.className = 'ok'; }
   els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
 }
 
 // --- 3D helpers ---
 // Physics world (x fwd, y right, z down) -> Three (x, y up, z) : (-py, -pz, px)
 function toThree(v, out) { return out.set(-v[1], -v[2], v[0]); }
+function toPhysics(v) { return [v.z, -v.x, -v.y]; }
 const _fwdP = [0, 0, 0], _upP = [0, 0, 0];
 const vFwd = new THREE.Vector3(), vUp = new THREE.Vector3(), vX = new THREE.Vector3(), vPos = new THREE.Vector3();
 const mBasis = new THREE.Matrix4();
@@ -551,16 +561,55 @@ function updatePlaneTransform() {
   planeGroup.position.copy(vPos);
 }
 
-// Chase camera: behind the aircraft, fast smooth follow.
-// Camera looks along the aircraft nose direction, so the screen center = nose direction.
+// --- Camera + steering target ---
+// The camera is NOT locked to the aircraft attitude. Its look direction follows the
+// touch circle's direction at a low angular rate, so the scene moves along the circle's
+// path and the fighter can turn across the view.
 const CAM_BACK = 32, CAM_UP = 8.0;
-function updateCamera(dt) {
-  // Fixed world orientation: camera does not roll/pitch with the aircraft,
-  // so the aircraft can show full 360 deg rotations in view.
-  const yaw = Math.atan2(vFwd.x, vFwd.z);
-  camPos.set(vPos.x - Math.sin(yaw) * CAM_BACK, vPos.y + CAM_UP, vPos.z - Math.cos(yaw) * CAM_BACK);
+const CAM_YAW_RATE = 0.14;          // rad/s at full deflection (~8 deg/s), slow camera pan
+const CAM_PITCH_RATE = 0.26;        // rad/s at full deflection (~15 deg/s)
+const STEER_YAW_MAX = 38 * DEG;     // circle at screen edge -> target yaw offset
+const STEER_PITCH_MAX = 32 * DEG;   // circle at screen edge -> target pitch offset
+const camLook = new THREE.Vector3(0, 0, 1); // camera look direction (Three world)
+const camUp = new THREE.Vector3(0, 1, 0);   // camera up / lift direction in view
+const _tRight = new THREE.Vector3(), _tDir = new THREE.Vector3();
+const _qRot = new THREE.Quaternion();
+
+// Circle steering vector -> target direction in Three coords (offset from camera frame).
+function computeTargetDir(s) {
+  if (!camInit) {
+    camLook.set(0, 0, 1); camUp.set(0, 1, 0);
+    camInit = true;
+  }
+  _tRight.crossVectors(camLook, camUp).normalize(); // screen right
+  _qRot.setFromAxisAngle(camUp, -s.sx * STEER_YAW_MAX); // +sx = steer to screen right
+  _tDir.copy(camLook).applyQuaternion(_qRot);
+  _qRot.setFromAxisAngle(_tRight, s.sy * STEER_PITCH_MAX); // +sy = steer up
+  _tDir.applyQuaternion(_qRot).normalize();
+  return _tDir;
+}
+
+function updateCamera(dt, s) {
+  // Slow camera pan: steering deflection sets the angular rate (rad/s). The camera
+  // keeps turning in the circle's direction while the circle is held off-centre and
+  // stops when the circle returns to the centre / the finger is released.
+  const yawStep = -s.sx * CAM_YAW_RATE * dt;
+  const pitchStep = s.sy * CAM_PITCH_RATE * dt;
+  if (Math.abs(yawStep) > 1e-7) {
+    _qRot.setFromAxisAngle(camUp, yawStep);
+    camLook.applyQuaternion(_qRot);
+  }
+  if (Math.abs(pitchStep) > 1e-7) {
+    _tRight.crossVectors(camLook, camUp).normalize();
+    _qRot.setFromAxisAngle(_tRight, pitchStep);
+    camLook.applyQuaternion(_qRot).normalize();
+    camUp.applyQuaternion(_qRot);
+    camUp.addScaledVector(camLook, -camUp.dot(camLook)).normalize();
+  }
+  // Camera sits behind along camLook, slightly above along camUp.
+  camPos.copy(vPos).addScaledVector(camLook, -CAM_BACK).addScaledVector(camUp, CAM_UP);
   camera.position.copy(camPos);
-  camera.up.set(0, 1, 0);
+  camera.up.copy(camUp);
   camera.lookAt(vPos);
 }
 
@@ -573,40 +622,77 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// --- Stick handle: circle sits at screen centre and moves with the stick deflection ---
-const reticle = document.getElementById('reticle');
-function updateReticle(s) {
-  // Keep the aiming circle fixed at the screen centre at all times.
-  reticle.style.transform = 'translate(0px, 0px)';
+// --- Touch circle: appears where the finger touches and follows the finger ---
+const stickEl = document.getElementById('stick');
+const perf = { fps: 0, frameMs: 0, stepMs: 0, stepsPerFrame: 0, physFrameMs: 0,
+  frames: 0, frameAcc: 0, physAcc: 0, stepAcc: 0, stepCount: 0, t0: performance.now() };
+const perfEls = { fps: el('perfFps'), frame: el('perfFrame'), step: el('perfStep') };
+function updateStick(s) {
+  if (input.touch.active) {
+    stickEl.style.display = 'block';
+    stickEl.style.transform = `translate(${input.touch.x}px, ${input.touch.y}px)`;
+  } else if (s.sx !== 0 || s.sy !== 0) {
+    // Keyboard / dpad steering: show the circle at the matching screen position.
+    const x = window.innerWidth / 2 + s.sx * (window.innerWidth / 2 - 30);
+    const y = window.innerHeight / 2 - s.sy * (window.innerHeight / 2 - 30);
+    stickEl.style.display = 'block';
+    stickEl.style.transform = `translate(${x}px, ${y}px)`;
+  } else {
+    stickEl.style.display = 'none';
+  }
 }
 
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = (now - lastT) / 1000;
+  const rawDt = Math.max(0, (now - lastT) / 1000);
+  let dt = rawDt;
   lastT = now;
   if (dt > 0.1) dt = 0.1;
-  acc += dt;
   const s = stickState();
-  const inp = readInputs(s);
+  steer.sx = s.sx; steer.sy = s.sy;
+  const targetThree = computeTargetDir(s);
+  const inp = readInputs(s, toPhysics(targetThree));
+  acc += dt;
   let steps = 0;
+  const tPhys = performance.now();
   while (acc >= FIXED && steps < 16) {
     model.step(FIXED, inp);
     acc -= FIXED;
     steps++;
   }
+  const physMs = performance.now() - tPhys;
   if (steps === 16) acc = 0;
   const T = model.telemetry();
   updatePlaneTransform();
-  updateCamera(dt);
-  updateReticle(s);
+  updateCamera(dt, s);
+  updateStick(s);
   renderer.render(scene, camera);
   updateHud(T);
+
+  // --- Small performance meter: FPS, frame time, physics step time ---
+  perf.frames++; perf.frameAcc += rawDt * 1000;
+  perf.physAcc += physMs; perf.stepAcc += physMs; perf.stepCount += steps;
+  const win = now - perf.t0;
+  if (win >= 500) {
+    perf.fps = perf.frames * 1000 / win;
+    perf.frameMs = perf.frameAcc / Math.max(perf.frames, 1);
+    perf.stepMs = perf.stepCount ? perf.stepAcc / perf.stepCount : 0;
+    perf.physFrameMs = perf.physAcc / Math.max(perf.frames, 1);
+    perf.stepsPerFrame = perf.stepCount / Math.max(perf.frames, 1);
+    perfEls.fps.textContent = perf.fps.toFixed(0);
+    perfEls.frame.textContent = perf.frameMs.toFixed(1);
+    perfEls.step.textContent = perf.stepMs.toFixed(3);
+    perf.frames = 0; perf.frameAcc = 0; perf.physAcc = 0; perf.stepAcc = 0; perf.stepCount = 0; perf.t0 = now;
+  }
 }
 refreshMode();
 requestAnimationFrame(frame);
 
 // For quick checks from the browser console
-window.__sim3d = { model, camera, planeGroup, scene, input, controlRates, stickState, CTRL, get qCam() { return qCam; } };
+window.__sim3d = {
+  model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, screenSteer, stickState, readInputs, computeTargetDir,
+  get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
+};
 </script>
 </body>
 </html>

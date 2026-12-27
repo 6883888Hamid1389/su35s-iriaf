@@ -1,0 +1,89 @@
+// Direction-pursuit steering controller for the 3D page's movable touch circle.
+// The fighter steers its flight path toward a target direction the best feasible way:
+// roll the lift vector toward the target, then pull within AoA and load limits
+// (bank-to-turn).  Output is a body-rate command {roll, pitch, yaw} in rad/s for the
+// physics FBW rate interface.  No attitude or rotation limit is applied here.
+// World axes match physics.js: x north, y east, z down.
+import { CONST, clamp, qrot, qrotInv } from './physics.js';
+
+const DEG = Math.PI / 180;
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vlen = (a) => Math.hypot(a[0], a[1], a[2]);
+const vnorm = (a) => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+// Inverse of the attached-flow lift curve used by the physics (CL -> alpha, rad).
+export function alphaForCL(cl) {
+  const s = cl < 0 ? -1 : 1, c = Math.abs(cl);
+  if (c <= 0.92) return s * c * (10 / 0.92) * DEG;
+  return s * Math.min(30, 10 + (c - 0.92) * 20) * DEG;
+}
+
+// st: { vel (world m/s), q, omega, alpha (rad), mass (kg), qbar (Pa), rho }
+// target: desired flight-path direction (world unit vector)
+// cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn }
+export function pursuitRates(st, target, cfg) {
+  const v = st.vel;
+  const V = vlen(v);
+  const q = st.q;
+  const f = qrot(q, [1, 0, 0]);
+  const ub = qrot(q, [0, 0, -1]);
+  const d = vnorm(target);
+  const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
+
+  if (!(V > 25)) {
+    // Too slow for aerodynamic turning: point the nose toward the target.
+    const eb = qrotInv(q, cross(f, d));
+    return {
+      roll: 0,
+      pitch: clamp(cfg.kPitch * 2 * eb[1], -cfg.pitchMax, cfg.pitchMax),
+      yaw: clamp(yawCmd + cfg.kPitch * 2 * eb[2], -(cfg.yawMax || 0.35), cfg.yawMax || 0.35),
+    };
+  }
+
+  const vh = [v[0] / V, v[1] / V, v[2] / V];
+  const proj = dot(d, vh);
+  let ev = [d[0] - vh[0] * proj, d[1] - vh[1] * proj, d[2] - vh[2] * proj];
+  let evM = vlen(ev);
+  if (evM < 1e-4) {
+    // Target straight ahead or straight behind: pick a perpendicular pull direction.
+    let alt = [0, 0, -1];
+    ev = [alt[0] - vh[0] * dot(alt, vh), alt[1] - vh[1] * dot(alt, vh), alt[2] - vh[2] * dot(alt, vh)];
+    evM = vlen(ev);
+    if (evM < 1e-4) {
+      alt = [0, 1, 0];
+      ev = [alt[0] - vh[0] * dot(alt, vh), alt[1] - vh[1] * dot(alt, vh), alt[2] - vh[2] * dot(alt, vh)];
+      evM = vlen(ev);
+    }
+  }
+
+  // Desired lateral acceleration to rotate the flight path toward the target,
+  // minus the gravity component that lift must cancel.
+  const aDes = [cfg.kTurn * V * ev[0], cfg.kTurn * V * ev[1], cfg.kTurn * V * ev[2]];
+  const gvec = [0, 0, CONST.g];
+  const gp = dot(gvec, vh);
+  const aLift = [aDes[0] - (gvec[0] - vh[0] * gp), aDes[1] - (gvec[1] - vh[1] * gp), aDes[2] - (gvec[2] - vh[2] * gp)];
+  let aMag = vlen(aLift);
+  const aMax = cfg.nMax * CONST.g;
+  if (aMag > aMax) { const k = aMax / aMag; aLift[0] *= k; aLift[1] *= k; aLift[2] *= k; aMag = aMax; }
+
+  // Roll so body-up (lift direction) points along the desired lift vector.
+  let lhat = aMag > 0.2 ? [aLift[0] / aMag, aLift[1] / aMag, aLift[2] / aMag] : [-vh[0] * 0 + 0, 0, -1];
+  let lProj = [lhat[0] - f[0] * dot(lhat, f), lhat[1] - f[1] * dot(lhat, f), lhat[2] - f[2] * dot(lhat, f)];
+  if (vlen(lProj) < 1e-3) {
+    // Target lift vector is along the nose: use the velocity-perpendicular part.
+    lProj = [-vh[0] * dot(ub, vh), -vh[1] * dot(ub, vh), -vh[2] * dot(ub, vh)];
+    if (vlen(lProj) < 1e-3) lProj = ub.slice();
+  }
+  lProj = vnorm(lProj);
+  const rollErr = Math.atan2(dot(cross(ub, lProj), f), dot(ub, lProj));
+  const pCmd = clamp(cfg.kRoll * rollErr, -cfg.rollMax, cfg.rollMax);
+
+  // Required lift coefficient -> alpha command -> pitch rate command.
+  const qbar = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
+  const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
+  const alphaCmd = clamp(alphaForCL(CLreq), -8 * DEG, cfg.alphaMax);
+  const qCmd = clamp(cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
+
+  return { roll: pCmd, pitch: qCmd, yaw: yawCmd };
+}

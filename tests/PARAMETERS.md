@@ -40,6 +40,13 @@ public / manufacturer-level figures. This is **not** a proprietary War Thunder d
   rigid-body Euler equations. No Euler-angle clamp exists anywhere.
 - Body axes: x forward, y right, z down. World axes: x north, y east, z down.
 
+## 3D page touch steering (`sim/3d/index.html`, `sim/pursuit.js`)
+- The touch circle is a movable pointer (not a fixed centre stick). Touch anywhere on the canvas: the circle appears under the finger and follows it. Circle position vs screen centre gives the steering vector (centre = straight, screen edge = full deflection).
+- Camera (not locked to aircraft attitude): slow pan whose angular rate is proportional to deflection: yaw 0.14 rad/s, pitch 0.26 rad/s at full deflection (~8°/s, ~15°/s). When the circle is held at the screen edge the view keeps turning along that direction. Release stops the camera pan.
+- Fighter steering (`pursuitRates`): bank-to-turn pursuit. Target direction = camera look direction turned by steer offsets (38° yaw, 32° pitch at screen edge). The controller rolls body-up toward the desired lift vector, then commands pitch from the required load factor (AoA/load caps per mode) and feeds body rates to the physics FBW rate interface.
+- Mode limits: sim 11.5 G / 30° AoA / 3.4 rad·s⁻¹ roll; realistic 9.5 G / 27° / 2.6; instructor 7.0 G / 24° / 1.8. No attitude or rotation limit; rotations stay unlimited. Auto Cobra still uses direct surface commands.
+- Performance meter (`#perf`): displays FPS, average frame time (ms) and average physics step time (ms/step), updated twice per second. The physics step timer includes only `model.step` calls.
+
 ## Component aerodynamics (`sim/physics.js`)
 Five components are computed every substep: **left wing, right wing, fuselage, horizontal tail, vertical tail**.
 Each component has local flow (global air-relative velocity plus body-rate induced velocity), a local
