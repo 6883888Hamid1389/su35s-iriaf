@@ -461,7 +461,8 @@ function readInputs(s) {
     let yaw = 0;
     if (keys['q'] || keys['Q']) yaw -= 1;
     if (keys['e'] || keys['E']) yaw += 1;
-    return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw + (s.sy * 0), -1, 1) }, base);
+    // Rate command (no AoA/bank limits): allows continuous 360 deg rolls.
+    return Object.assign({ rates: { roll: s.sx * (3.5), pitch: s.sy * (2.0), yaw: clamp(yaw, -1, 1) * 1.5 }, unlimited: true }, base);
   }
   return Object.assign({ rates: controlRates(s.sx, s.sy) }, base);
 }

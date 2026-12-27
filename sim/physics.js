@@ -196,11 +196,12 @@ export class FlightModel {
       if (dP > 10) {
         const base = qSc * (Cm0 + C.Cm_q * dampEff * w[1] * rateScale);
         let cmd = (C.Iyy * K * ((rt.pitch || 0) - w[1]) - base) / dP;
-        // AoA limiter
-        const allowedUp = C.fcsGain * (C.aoaLimit - alpha);
-        const allowedDn = C.fcsGain * (C.aoaNeg - alpha);
-        if (cmd > allowedUp) cmd = allowedUp;
-        if (cmd < allowedDn) cmd = allowedDn;
+        if (!inp.unlimited) {
+          const allowedUp = C.fcsGain * (C.aoaLimit - alpha);
+          const allowedDn = C.fcsGain * (C.aoaNeg - alpha);
+          if (cmd > allowedUp) cmd = allowedUp;
+          if (cmd < allowedDn) cmd = allowedDn;
+        }
         pitch = clamp(cmd, -1, 1);
       } else pitch = 0;
       if (dR > 10) {
@@ -211,10 +212,9 @@ export class FlightModel {
         const base = qSb * (C.Cn_beta * beta + C.Cn_r * dampEff * w[2] * yawRateScale);
         yaw = clamp((C.Izz * K * ((rt.yaw || 0) - w[2]) - base) / dY, -1, 1);
       } else yaw = 0;
-      // G limiter (approx): reduce pitch if normal load too high
-      const nLoad = (qS * CL) / (this.mass * C.g) + 1; // rough
-      if (nLoad > C.gLimit) {
-        pitch = Math.min(pitch, 0);
+      if (!inp.unlimited) {
+        const nLoad = (qS * CL) / (this.mass * C.g) + 1;
+        if (nLoad > C.gLimit) pitch = Math.min(pitch, 0);
       }
     }
 
