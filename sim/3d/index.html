@@ -245,18 +245,19 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
         const list = Array.isArray(o.material) ? o.material : [o.material];
         for (const mat of list) {
           mat.side = THREE.DoubleSide;
-          if (mat.map) mat.map.anisotropy = 4;
-          if (mat.normalMap) mat.normalMap.anisotropy = 4;
+          if (mat.map) mat.map.anisotropy = 8;
+          if (mat.normalMap) mat.normalMap.anisotropy = 8;
           const nm = (mat.name || '').toLowerCase();
-          if (nm === 'canopy') {            // glass: see-through, sharp sky reflections
-            mat.transparent = true; mat.depthWrite = false; mat.opacity = 0.48;
-            mat.metalness = 0; mat.roughness = 0.05; mat.envMapIntensity = 2.6;
-            mat.color.setRGB(0.42, 0.58, 0.78);
+          if (nm === 'glass') {            // canopy glass: see-through, sharp sky reflections
+            mat.transparent = true; mat.depthWrite = false; mat.opacity = 0.34;
+            mat.metalness = 0; mat.roughness = 0.04; mat.envMapIntensity = 2.4;
+            mat.color.setRGB(0.62, 0.76, 0.9);
             mat.needsUpdate = true; o.renderOrder = 2;
-          } else if (nm.indexOf('nav_') === 0) {   // emissive navigation lights
-            mat.emissiveIntensity = 2.6;
+          } else if (nm === 'hud_glass') {  // green HUD combiner glass
+            mat.transparent = true; mat.depthWrite = false; mat.opacity = 0.12;
+            mat.envMapIntensity = 0.6; mat.needsUpdate = true; o.renderOrder = 3;
           } else {
-            mat.envMapIntensity = 0.55;
+            mat.envMapIntensity = 0.8;
           }
         }
       }

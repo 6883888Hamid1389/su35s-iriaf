@@ -32,12 +32,12 @@
 </head>
 <body>
 <div id="app"></div>
-<div id="duckBanner" style="display:none; position:fixed; top:14px; left:14px; padding:10px 14px; background:rgba(10,18,28,.85); border:1px solid rgba(130,180,220,.35); border-radius:10px; font-size:14px; line-height:1.8;">🦆 اردک جوجه — بروزرسانی شد<br><span style="opacity:.75">نسخه: <span id="duckVer">d056b06</span> • 24,388 △</span></div>
+<div id="duckBanner" style="display:none; position:fixed; top:14px; left:14px; padding:10px 14px; background:rgba(10,18,28,.85); border:1px solid rgba(130,180,220,.35); border-radius:10px; font-size:14px; line-height:1.8;">🦆 اردک جوجه — بروزرسانی شد<br><span style="opacity:.75">نسخه: <span id="duckVer">d056b06</span> • 22,513 △</span></div>
 <div id="hud">
   <b>Su-35 - استتار نیروی هوایی ایران</b><br>
   مثلث‌ها (Triangles): <span id="tris">...</span><br>
   مواد (Materials): <span id="mats">...</span><br>
-  نسخه (Build): <span id="ver">d056b06 · 24,388 △</span><br>
+  نسخه (Build): <span id="ver">d056b06 · 22,513 △</span><br>
   <span style="opacity:.75">بکش تا بچرخه • اسکرول = زوم</span>
 </div>
 <div class="btns">
@@ -184,15 +184,18 @@ function onLoaded(root) {
       for (const m of list) {
         mats.add(m.name || 'mat');
         m.side = THREE.DoubleSide;
+        if (m.map) m.map.anisotropy = 8;
+        if (m.normalMap) m.normalMap.anisotropy = 8;
         const nm = (m.name || '').toLowerCase();
-        if (nm === 'canopy') {
-          m.transparent = true; m.depthWrite = false; m.opacity = 0.48;
-          m.metalness = 0; m.roughness = 0.05; m.envMapIntensity = 2.6;
-          m.color.setRGB(0.42, 0.58, 0.78); m.needsUpdate = true; o.renderOrder = 2;
-        } else if (nm.indexOf('nav_') === 0) {
-          m.emissiveIntensity = 2.4;
+        if (nm === 'glass') {
+          m.transparent = true; m.depthWrite = false; m.opacity = 0.34;
+          m.metalness = 0; m.roughness = 0.04; m.envMapIntensity = 2.4;
+          m.color.setRGB(0.62, 0.76, 0.9); m.needsUpdate = true; o.renderOrder = 2;
+        } else if (nm === 'hud_glass') {
+          m.transparent = true; m.depthWrite = false; m.opacity = 0.12;
+          m.envMapIntensity = 0.6; m.needsUpdate = true; o.renderOrder = 3;
         } else {
-          m.envMapIntensity = 0.55;
+          m.envMapIntensity = 0.8;
         }
       }
     }
