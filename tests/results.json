@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-27T19:01:06.805Z",
+  "generatedAt": "2026-12-27T21:23:39.163Z",
   "model": "Su-35S 6-DOF rigid body (sim/physics.js)",
   "physicsStep": "1/120 s fixed + internal substepping (max 12)",
   "total": 18,
@@ -590,17 +590,17 @@
       "pass": true,
       "metrics": {
         "steps": 5000,
-        "avgMsPerStep": 0.0037724742000000105,
-        "stepsPerSec": 265078.0222698401,
-        "physicsCpuMsPerSimSec": 0.4526969040000013,
-        "msPer10fpsFrame": 0.041543732673267414,
+        "avgMsPerStep": 0.0031635801999999784,
+        "stepsPerSec": 316097.5656631075,
+        "physicsCpuMsPerSimSec": 0.3796296239999974,
+        "msPer10fpsFrame": 0.03344790099009911,
         "substepsAt10fps": 12,
-        "heapDeltaMB": 2.0875091552734375,
+        "heapDeltaMB": -1.8275375366210938,
         "lowFpsFinite": true,
         "lowFpsTas": 895.2496712377676,
         "lowFpsAlt": 2533.2451592027123
       },
-      "notes": "0.0038 ms/step, 265078 steps/s, 0.45 ms CPU per 1 s sim | 10 fps frame (12 substeps): 0.042 ms | heap Δ 2.09 MB (VM, not Galaxy A06)"
+      "notes": "0.0032 ms/step, 316098 steps/s, 0.38 ms CPU per 1 s sim | 10 fps frame (12 substeps): 0.033 ms | heap Δ -1.83 MB (VM, not Galaxy A06)"
     }
   ]
 }

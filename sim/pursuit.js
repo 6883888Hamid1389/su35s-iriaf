@@ -11,6 +11,17 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const vlen = (a) => Math.hypot(a[0], a[1], a[2]);
 const vnorm = (a) => { const l = vlen(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// Rotate vector v about unit axis k by angle ang (right-hand rule).
+function rotAxis(v, k, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const d = dot(k, v);
+  const cr = cross(k, v);
+  return [
+    v[0] * c + cr[0] * s + k[0] * d * (1 - c),
+    v[1] * c + cr[1] * s + k[1] * d * (1 - c),
+    v[2] * c + cr[2] * s + k[2] * d * (1 - c),
+  ];
+}
 
 // Inverse of the attached-flow lift curve used by the physics (CL -> alpha, rad).
 export function alphaForCL(cl) {
@@ -21,14 +32,19 @@ export function alphaForCL(cl) {
 
 // st: { vel (world m/s), q, omega, alpha (rad), mass (kg), qbar (Pa), rho }
 // target: desired flight-path direction (world unit vector)
-// cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn }
+// cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn, nose }
+// cfg.nose = true: target is the direction the NOSE must point (red ring on the
+// screen circle).  The flight path sits below the nose by alpha in the aircraft's
+// symmetry plane, so the flight path is steered toward target rotated back by alpha
+// around the body right axis.  Without it, target is a flight-path direction.
 export function pursuitRates(st, target, cfg) {
   const v = st.vel;
   const V = vlen(v);
   const q = st.q;
   const f = qrot(q, [1, 0, 0]);
   const ub = qrot(q, [0, 0, -1]);
-  const d = vnorm(target);
+  let d = vnorm(target);
+  if (cfg.nose && V > 25) d = vnorm(rotAxis(d, qrot(q, [0, 1, 0]), -(st.alpha || 0)));
   const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
 
   if (!(V > 25)) {
@@ -57,18 +73,49 @@ export function pursuitRates(st, target, cfg) {
     }
   }
 
-  // Desired lateral acceleration to rotate the flight path toward the target,
-  // minus the gravity component that lift must cancel.
-  const aDes = [cfg.kTurn * V * ev[0], cfg.kTurn * V * ev[1], cfg.kTurn * V * ev[2]];
   const gvec = [0, 0, CONST.g];
   const gp = dot(gvec, vh);
+  const qbar = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
+
+  // Actual flight-path rotation rate right now (omW / V): body-up projected lift minus
+  // the gravity component it cancels, from the lift the aircraft actually has.
+  const ubPerp = [ub[0] - vh[0] * dot(ub, vh), ub[1] - vh[1] * dot(ub, vh), ub[2] - vh[2] * dot(ub, vh)];
+  const ubN = vnorm(ubPerp);
+  const clNow = st.cl !== undefined ? st.cl : 0;
+  const aLiftNow = (qbar * CONST.S * clNow) / st.mass;
+  const aLiftAct = [ubN[0] * aLiftNow, ubN[1] * aLiftNow, ubN[2] * aLiftNow];
+  const gPerp = [gvec[0] - vh[0] * gp, gvec[1] - vh[1] * gp, gvec[2] - vh[2] * gp];
+  const aNet = [aLiftAct[0] - gPerp[0], aLiftAct[1] - gPerp[1], aLiftAct[2] - gPerp[2]];
+  const omW = cross(vh, aNet); // flight-path rotation rate vector = omW / V
+
+  // Desired lateral acceleration to rotate the flight path toward the target,
+  // minus the gravity component that lift must cancel.
+  // Optional damping (cfg.kDamp, rad/s per rad/s): subtract the part of the current
+  // flight-path turn rate that is already closing the error, so an absolute target
+  // (the 3D page circle) converges to zero error without overshoot or roll oscillation.
+  // Damping scales with the angular error so large errors still command full load.
+  let aDes = [cfg.kTurn * V * ev[0], cfg.kTurn * V * ev[1], cfg.kTurn * V * ev[2]];
+  if (cfg.kDamp) {
+    const ang = Math.atan2(evM, proj);                  // angle between flight path and target
+    const eu = [ev[0] / evM, ev[1] / evM, ev[2] / evM]; // unit error direction (perp. to vh)
+    // angular rate of the flight path toward the target = (omW / V) . (vh x eu)
+    const omegaE = dot(omW, cross(vh, eu)) / V;
+    const rateMax = (cfg.nMax * CONST.g) / V;
+    // desired turn rate to close the error, plus extra rate proportional to the
+    // remaining rate error (damping).  The lateral acceleration IS the turn rate
+    // (omega = a / V), so the damping adds to the desired rate; it must never be
+    // subtracted from it, or the turn sags and never settles.
+    const wDes = clamp(cfg.kTurn * ang, 0, rateMax);
+    const rateCmd = clamp(wDes + cfg.kDamp * (wDes - omegaE), -rateMax, rateMax);
+    aDes = [rateCmd * V * eu[0], rateCmd * V * eu[1], rateCmd * V * eu[2]];
+  }
   const aLift = [aDes[0] - (gvec[0] - vh[0] * gp), aDes[1] - (gvec[1] - vh[1] * gp), aDes[2] - (gvec[2] - vh[2] * gp)];
   let aMag = vlen(aLift);
   const aMax = cfg.nMax * CONST.g;
   if (aMag > aMax) { const k = aMax / aMag; aLift[0] *= k; aLift[1] *= k; aLift[2] *= k; aMag = aMax; }
 
   // Roll so body-up (lift direction) points along the desired lift vector.
-  let lhat = aMag > 0.2 ? [aLift[0] / aMag, aLift[1] / aMag, aLift[2] / aMag] : [-vh[0] * 0 + 0, 0, -1];
+  let lhat = aMag > 0.2 ? [aLift[0] / aMag, aLift[1] / aMag, aLift[2] / aMag] : [0, 0, -1];
   let lProj = [lhat[0] - f[0] * dot(lhat, f), lhat[1] - f[1] * dot(lhat, f), lhat[2] - f[2] * dot(lhat, f)];
   if (vlen(lProj) < 1e-3) {
     // Target lift vector is along the nose: use the velocity-perpendicular part.
@@ -80,22 +127,12 @@ export function pursuitRates(st, target, cfg) {
   const pCmd = clamp(cfg.kRoll * rollErr, -cfg.rollMax, cfg.rollMax);
 
   // Required lift coefficient -> alpha command.
-  const qbar = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
   const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
   const alphaCmd = clamp(alphaForCL(CLreq), -8 * DEG, cfg.alphaMax);
 
   // Pitch-rate feed-forward: rotate the body with the flight path at the lift the
-  // aircraft actually has now (body-up projected lift minus the gravity component it
-  // cancels).  This removes the turn-rate droop of a pure proportional alpha loop
-  // without over-pitching past the alpha command.
-  const ubPerp = [ub[0] - vh[0] * dot(ub, vh), ub[1] - vh[1] * dot(ub, vh), ub[2] - vh[2] * dot(ub, vh)];
-  const ubN = vnorm(ubPerp);
-  const clNow = st.cl !== undefined ? st.cl : 0;
-  const aLiftNow = (qbar * CONST.S * clNow) / st.mass;
-  const aLiftAct = [ubN[0] * aLiftNow, ubN[1] * aLiftNow, ubN[2] * aLiftNow];
-  const gPerp = [gvec[0] - vh[0] * gp, gvec[1] - vh[1] * gp, gvec[2] - vh[2] * gp];
-  const aNet = [aLiftAct[0] - gPerp[0], aLiftAct[1] - gPerp[1], aLiftAct[2] - gPerp[2]];
-  const omW = cross(vh, aNet); // flight-path rotation rate vector = omW / V
+  // aircraft actually has now.  This removes the turn-rate droop of a pure
+  // proportional alpha loop without over-pitching past the alpha command.
   const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
   const qFF = clamp(omB[1], -cfg.pitchMax, cfg.pitchMax);
   const qCmd = clamp(qFF + cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);

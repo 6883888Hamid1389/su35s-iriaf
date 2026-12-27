@@ -110,10 +110,10 @@
 </div>
 
 <div id="hint">
-  دایره در وسط صفحه است و با کشیدن انگشت جابه‌جا می‌شود؛ یک ضربهٔ ساده آن را تکان نمی‌دهد.<br>
-  جنگنده دماغه‌اش را به سمت دایره می‌چرخاند؛ حلقهٔ سرخ به سمت دایره می‌آید و وقتی رسید ناپدید می‌شود.<br>
-  مرکز = پرواز مستقیم؛ هرچه دایره از مرکز دورتر باشد چرخش تندتر است. دایره را رها کن، سر جایش می‌ماند.<br>
-  برای گردش پیوسته، دایره را تا لبهٔ صفحه بکش؛ دوربین آرام پشت جنگنده می‌چرخد.<br>
+  دایره هدف است و با کشیدن انگشت جابه‌جا می‌شود؛ یک ضربهٔ ساده آن را تکان نمی‌دهد.<br>
+  حلقهٔ سرخ جای نوک جنگنده است و به سمت دایره می‌رود؛ وقتی به آن رسید ناپدید می‌شود.<br>
+  جنگنده به سمتی می‌رود که دایره آخرین بار کشیده شد و آنجا صاف و مستقیم می‌ماند.<br>
+  برای گردش پیوسته، انگشت را با دایره بکش؛ دکمه‌ها/فلش‌ها هم جهت هدف را می‌چرخانند.<br>
   دوربین در اوج، شیرجه، عمودی و لوپ هم کامل پشت جنگنده می‌ماند.<br>
   دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
   گاز بالای ۸۰٪ پس‌سوز را روشن می‌کند و شعلهٔ موتور دیده می‌شود. با TVC روشن، نازل‌ها همراه فرمان خم می‌شوند.<br>
@@ -261,11 +261,12 @@ scene.add(fill);
 // Coordinates below are aircraft-local (x left, y up, z forward, metres), the
 // same frame as planeGroup; they were measured from the model geometry.
 const NOZ = [
-  { side: 1,  cx: 1.19,  cy: -0.155, zPivot: -5.40, zExit: -6.10, idx: null, p: 0, y: 0, anchor: null, flame: null },
-  { side: -1, cx: -1.19, cy: -0.155, zPivot: -5.40, zExit: -6.10, idx: null, p: 0, y: 0, anchor: null, flame: null },
+  { side: 1,  cx: 1.19,  cy: -0.155, zHinge: -5.36, zExit: -6.09, rMax: 0.80, idx: null, p: 0, y: 0, anchor: null, flame: null },
+  { side: -1, cx: -1.19, cy: -0.155, zHinge: -5.36, zExit: -6.09, rMax: 0.80, idx: null, p: 0, y: 0, anchor: null, flame: null },
 ];
 const noz = { ready: false, pos: null, nor: null, basePos: null, baseNor: null };
 const flames = { ready: false };
+const FLAME_OUT_LEN = 5.0, FLAME_CORE_LEN = 3.6;   // m at full afterburner
 
 function setupNozzles(airframe) {
   // Bake the GLB node matrix into the geometry (planeGroup local frame).
@@ -273,21 +274,49 @@ function setupNozzles(airframe) {
   airframe.geometry.applyMatrix4(airframe.matrix);
   airframe.position.set(0, 0, 0); airframe.quaternion.identity(); airframe.scale.set(1, 1, 1);
   airframe.updateMatrix();
-  const pos = airframe.geometry.attributes.position, nor = airframe.geometry.attributes.normal;
+  const geo = airframe.geometry;
+  const pos = geo.attributes.position, nor = geo.attributes.normal;
   const bp = new Float32Array(pos.count * 3), bn = new Float32Array(nor.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const k = i * 3;
     bp[k] = pos.getX(i); bp[k + 1] = pos.getY(i); bp[k + 2] = pos.getZ(i);
     bn[k] = nor.getX(i); bn[k + 1] = nor.getY(i); bn[k + 2] = nor.getZ(i);
   }
+  // Connected mesh parts: a part belongs to the nozzle only if ALL of its vertices
+  // are behind the hinge plane and inside the nozzle radius.  Selecting single
+  // vertices used to cut through the fixed shroud/fairing at the hinge, so those
+  // faces stretched and the tail twisted when the nozzle moved.
+  const ia = geo.index ? geo.index.array : null;
+  const nV = pos.count;
+  const parent = new Int32Array(nV);
+  for (let i = 0; i < nV; i++) parent[i] = i;
+  const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b; };
+  if (ia) {
+    for (let t = 0; t < ia.length; t += 3) { uni(ia[t], ia[t + 1]); uni(ia[t + 1], ia[t + 2]); }
+  } else {
+    for (let t = 0; t + 2 < nV; t += 3) { uni(t, t + 1); uni(t + 1, t + 2); }
+  }
+  const parts = new Map();
+  for (let i = 0; i < nV; i++) {
+    const r = find(i);
+    let c = parts.get(r);
+    if (!c) { c = { ids: [], minZ: 1e9, maxZ: -1e9 }; parts.set(r, c); }
+    c.ids.push(i);
+    const z = bp[i * 3 + 2];
+    if (z < c.minZ) c.minZ = z;
+    if (z > c.maxZ) c.maxZ = z;
+  }
   for (const n of NOZ) {
     const ids = [];
-    for (let i = 0; i < pos.count; i++) {
-      const k = i * 3, x = bp[k], y = bp[k + 1], z = bp[k + 2];
-      if (z < -6.35 || z > -5.33) continue;
-      if (x * n.side < 0.5) continue;
-      if (Math.hypot(x - n.cx, y - n.cy) > 0.70) continue;
-      ids.push(i);
+    for (const c of parts.values()) {
+      if (c.maxZ > n.zHinge + 0.005 || c.minZ < n.zExit - 0.2) continue;
+      let inside = true;
+      for (const i of c.ids) {
+        const x = bp[i * 3], y = bp[i * 3 + 1];
+        if (x * n.side < 0.4 || Math.hypot(x - n.cx, y - n.cy) > n.rMax) { inside = false; break; }
+      }
+      if (inside) for (const i of c.ids) ids.push(i);
     }
     n.idx = ids;
   }
@@ -306,30 +335,76 @@ function updateNozzles() {
     const cp = Math.cos(p), sp = Math.sin(p);
     const a = Math.asin(clamp(Math.sin(y) / Math.max(cp, 0.2), -1, 1));
     const ca = Math.cos(a), sa = Math.sin(a);
-    // Rotate the nozzle vertices around the gimbal: R = Ry(a) * Rx(p).
+    // Same signs as the thrust vector in physics.js: p > 0 (pull-up / nose-up TVC)
+    // tilts the jet DOWN (three -y, exit moves down); y > 0 (yaw right) tilts it
+    // LEFT (+x).  In this frame (x left, y up, z forward) that is R = Ry(-a) * Rx(-p).
     const P = noz.pos.array, N = noz.nor.array, bp = noz.basePos, bn = noz.baseNor;
-    const px = n.cx, py = n.cy, pz = n.zPivot;
+    const px = n.cx, py = n.cy, pz = n.zHinge;
     for (const i of n.idx) {
       const k = i * 3;
       const rx = bp[k] - px, ry = bp[k + 1] - py, rz = bp[k + 2] - pz;
-      const ry1 = ry * cp - rz * sp, rz1 = ry * sp + rz * cp;
-      P[k] = px + rx * ca + rz1 * sa; P[k + 1] = py + ry1; P[k + 2] = pz - rx * sa + rz1 * ca;
+      const ry1 = ry * cp - rz * sp, rz1 = ry * sp + rz * cp;                       // Rx(p)
+      P[k] = px + rx * ca + rz1 * sa; P[k + 1] = py + ry1; P[k + 2] = pz - rx * sa + rz1 * ca;   // Ry(a)
       const nx = bn[k], ny = bn[k + 1], nzv = bn[k + 2];
       const ny1 = ny * cp - nzv * sp, nz1 = ny * sp + nzv * cp;
       N[k] = nx * ca + nz1 * sa; N[k + 1] = ny1; N[k + 2] = -nx * sa + nz1 * ca;
     }
-    if (n.anchor) n.anchor.rotation.set(p, a, 0);
+    if (n.anchor) n.anchor.rotation.set(p, a, 0);   // Euler order YXZ: Ry(a) * Rx(p)
   }
   if (changed) { noz.pos.needsUpdate = true; noz.nor.needsUpdate = true; }
 }
 
-// Additive glow flame: brightness fades from the nozzle exit to the tip.
-function flameMaterial(hot, cool) {
+// --- Afterburner flames ---------------------------------------------------------
+// Additive plume layers per engine, driven by the per-engine afterburner blend
+// (abL/abR).  The shader gives a volumetric-looking jet without textures:
+//  - shock diamonds (Mach disks) in the blue-white core, spacing widening downstream
+//  - turbulent noise scrolling downstream (cheap value noise)
+//  - colour: blue-white at the nozzle -> yellow -> orange -> dark red at the tip
+//  - soft silhouette (fades at grazing view angles), so no hard tube edges
+const FLAME_VERT = `
+  varying float vD; varying float vAng; varying vec3 vN; varying vec3 vV;
+  void main() {
+    vD = -position.z;
+    vAng = atan(position.y, position.x);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vN = normalize(normalMatrix * normal);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }`;
+const FLAME_FRAG = `
+  uniform float inten, time, seed, axial, diamonds;
+  uniform vec3 c0, c1, c2;
+  varying float vD; varying float vAng; varying vec3 vN; varying vec3 vV;
+  float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vn(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  void main() {
+    float d = clamp(vD, 0.0, 1.0);
+    float n = 0.55 * vn(vec2(vAng * 1.9 + seed, d * 8.0 - time * 11.0)) + 0.45 * vn(vec2(vAng * 4.1 - seed, d * 18.0 - time * 19.0));
+    float turb = 0.42 + 0.88 * n;
+    float start = smoothstep(0.0, 0.03, d);
+    float fall = pow(1.0 - d, axial);
+    float k = fract(sqrt(d) * 6.5 + seed * 0.37 + 0.12);
+    float dia = smoothstep(0.0, 0.40, k) * smoothstep(1.0, 0.60, k);
+    dia *= diamonds * exp(-d * 3.6);
+    vec3 col = mix(c0, c1, smoothstep(0.0, 0.28, d));
+    col = mix(col, c2, smoothstep(0.22, 0.95, d));
+    col += c0 * dia * 2.0;
+    float rim = pow(abs(dot(normalize(vN), normalize(vV))), 0.45);
+    float a = start * fall * turb * rim * (1.0 + dia * 2.0) * inten;
+    gl_FragColor = vec4(col * a, 1.0);
+  }`;
+function flameMaterial(o) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide,
-    uniforms: { inten: { value: 0 }, cHot: { value: new THREE.Color(hot) }, cCool: { value: new THREE.Color(cool) } },
-    vertexShader: 'varying float vD; void main(){ vD = -position.z; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: 'uniform float inten; uniform vec3 cHot; uniform vec3 cCool; varying float vD; void main(){ float d = 1.0 - clamp(vD, 0.0, 1.0); float a = pow(d, 1.6) * inten; vec3 col = mix(cCool, cHot, pow(d, 3.0)); gl_FragColor = vec4(col * a, a); }',
+    uniforms: {
+      inten: { value: 0 }, time: { value: 0 }, seed: { value: o.seed || 0 },
+      axial: { value: o.axial }, diamonds: { value: o.diamonds || 0 },
+      c0: { value: new THREE.Color(o.c0) }, c1: { value: new THREE.Color(o.c1) }, c2: { value: new THREE.Color(o.c2) },
+    },
+    vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG,
   });
 }
 function flameGlowTexture() {
@@ -343,31 +418,40 @@ function flameGlowTexture() {
   g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+// Unit-length plume cone along -z (exit at z=0, tip at z=-1); mesh scale.z is the length.
+function plumeGeometry(rExit, rTip, radial, rings) {
+  const g = new THREE.CylinderGeometry(rTip, rExit, 1, radial, rings, true);
+  g.rotateX(-Math.PI / 2); g.translate(0, 0, -0.5);
+  return g;
+}
 function setupFlames() {
   const tex = flameGlowTexture();
-  const outerGeo = new THREE.CylinderGeometry(0.07, 0.40, 1, 14, 1, true);
-  outerGeo.rotateX(-Math.PI / 2); outerGeo.translate(0, 0, -0.5);   // exit at z=0, tip at z=-1
-  const innerGeo = new THREE.CylinderGeometry(0.03, 0.24, 1, 12, 1, true);
-  innerGeo.rotateX(-Math.PI / 2); innerGeo.translate(0, 0, -0.5);
+  const outerGeo = plumeGeometry(0.52, 0.34, 24, 12);
+  const coreGeo = plumeGeometry(0.30, 0.12, 20, 12);
   for (const n of NOZ) {
     const anchor = new THREE.Group();
-    anchor.position.set(n.cx, n.cy, n.zPivot);
+    anchor.position.set(n.cx, n.cy, n.zHinge);
     anchor.rotation.order = 'YXZ';
     planeGroup.add(anchor);
     n.anchor = anchor;
-    const mOuter = flameMaterial(0xffc066, 0xff5a1a);
-    const mInner = flameMaterial(0xd8ecff, 0x4f86ff);
-    const outer = new THREE.Mesh(outerGeo, mOuter), inner = new THREE.Mesh(innerGeo, mInner);
-    const zE = n.zExit - n.zPivot;
-    outer.position.z = zE; inner.position.z = zE;
-    outer.renderOrder = 4; inner.renderOrder = 5;
-    outer.frustumCulled = false; inner.frustumCulled = false;
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, color: 0xffc080, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0,
-    }));
-    glow.position.z = zE; glow.scale.set(1.3, 1.3, 1); glow.renderOrder = 6; glow.visible = false;
-    anchor.add(outer, inner, glow);
-    n.flame = { outer, inner, mOuter, mInner, glow, phase: n.side > 0 ? 0 : 2.1 };
+    const mOuter = flameMaterial({ seed: n.side > 0 ? 0.3 : 1.7, axial: 1.7, diamonds: 0.35, c0: 0xffefd2, c1: 0xff9a3c, c2: 0x7a1e00 });
+    const mCore = flameMaterial({ seed: n.side > 0 ? 2.4 : 4.1, axial: 2.1, diamonds: 1.35, c0: 0xffffff, c1: 0xb8d8ff, c2: 0xff6a1a });
+    const outer = new THREE.Mesh(outerGeo, mOuter), core = new THREE.Mesh(coreGeo, mCore);
+    const zE = n.zExit - n.zHinge;
+    outer.position.z = zE; core.position.z = zE;
+    outer.renderOrder = 4; core.renderOrder = 5;
+    outer.frustumCulled = false; core.frustumCulled = false;
+    const newGlow = (color, size, z) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: tex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0,
+      }));
+      s.position.z = z; s.scale.set(size, size, 1); s.renderOrder = 6; s.visible = false;
+      return s;
+    };
+    const halo = newGlow(0xff8a3c, 1.8, zE - 0.02);
+    const hot = newGlow(0xbfd8ff, 0.8, zE - 0.02);
+    anchor.add(outer, core, halo, hot);
+    n.flame = { outer, core, mOuter, mCore, halo, hot, phase: n.side > 0 ? 0 : 2.1 };
   }
   flames.ready = true;
 }
@@ -378,18 +462,22 @@ function updateFlames(T) {
     const lvl = clamp((n.side > 0 ? T.abL : T.abR) || 0, 0, 1);
     const f = n.flame;
     const on = lvl > 0.02;
-    f.outer.visible = f.inner.visible = f.glow.visible = on;
+    f.outer.visible = f.core.visible = f.halo.visible = f.hot.visible = on;
     if (!on) continue;
-    const fl = 1 + 0.055 * Math.sin(t * 53 + f.phase) + 0.035 * Math.sin(t * 97 + f.phase * 1.7);
-    const len = 0.55 + 0.45 * lvl;            // fraction of full afterburner plume length
-    const r = 0.85 + 0.15 * lvl;
-    f.outer.scale.set(r, r, 3.4 * len * fl);
-    f.inner.scale.set(0.9, 0.9, 1.7 * len * fl);
-    f.mOuter.uniforms.inten.value = 0.55 + 0.45 * lvl;
-    f.mInner.uniforms.inten.value = 0.5 + 0.5 * lvl;
-    f.glow.material.opacity = (0.55 + 0.45 * lvl) * (0.9 + 0.1 * fl);
-    const gs = (1.0 + 0.7 * lvl) * (0.95 + 0.05 * fl);
-    f.glow.scale.set(gs, gs, 1);
+    const grow = Math.pow(lvl, 0.72);              // light-up: short flame first, then full length
+    const len = 0.22 + 0.78 * grow;
+    const rad = 0.88 + 0.12 * grow;
+    const flick = 1 + 0.09 * Math.sin(t * 37 + f.phase) + 0.055 * Math.sin(t * 71 + f.phase * 2.3) + 0.03 * Math.sin(t * 139 + f.phase * 0.7);
+    const wob = 1 + 0.05 * Math.sin(t * 23 + f.phase * 1.4);
+    f.outer.scale.set(rad * wob, rad * wob, FLAME_OUT_LEN * len * flick);
+    f.core.scale.set(rad * wob, rad * wob, FLAME_CORE_LEN * len * flick);
+    f.mOuter.uniforms.inten.value = (0.45 + 0.55 * lvl) * fl;
+    f.mCore.uniforms.inten.value = (0.60 + 0.55 * lvl) * fl;
+    f.mOuter.uniforms.time.value = t; f.mCore.uniforms.time.value = t;
+    f.halo.material.opacity = (0.35 + 0.45 * lvl) * (0.9 + 0.1 * fl);
+    f.halo.scale.set(1.3 + 0.7 * grow, 1.3 + 0.7 * grow, 1);
+    f.hot.material.opacity = (0.35 + 0.5 * lvl) * fl;
+    f.hot.scale.set(0.55 + 0.35 * grow, 0.55 + 0.35 * grow, 1);
   }
 }
 
@@ -450,15 +538,16 @@ model.setFuel(START_FUEL);
 const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
-// --- Controls (War Thunder Mobile cursor style) ---
-// The circle is a cursor, not a fixed centre stick and not a follow-the-finger pad:
-//  * it starts at the screen centre and stays where it is when the finger lifts;
+// --- Controls (War Thunder Mobile cursor / mouse-aim style) ----------------------
+// The circle is the aim point the finger drags:
+//  * it starts at the screen centre and stays where the finger leaves it;
 //  * a tap (finger down and up without moving) does not move it;
-//  * only dragging moves it: the circle moves by the same distance the finger drags;
-//  * the circle position relative to the screen centre is the aim offset (centre =
-//    straight flight, edge = full turn).  The fighter turns its nose toward the
-//    circle the best way it can.  The circle stays put after release, so the fighter
-//    keeps flying toward it until the circle is dragged back to the centre.
+//  * dragging moves it by the same distance the finger drags;
+//  * the camera ray through the circle picks ONE absolute world direction (aim.p).
+// That direction stays fixed while the circle is not moved: the fighter turns its
+// NOSE to it (red ring = nose direction) and then flies straight; it does not keep
+// turning in a circle.  While the fighter turns, the circle slides on the screen
+// with the world direction it marks, until the red ring reaches it and hides.
 const input = {
   touch: { active: false, id: null, x: 0, y: 0 },
   dp: { up: false, down: false, left: false, right: false },
@@ -466,8 +555,36 @@ const input = {
 };
 const steer = { sx: 0, sy: 0 };
 const STICK_PAD = 30;
-const stick = { x: 0, y: 0 };   // circle position in screen pixels (persists)
+const stick = { x: 0, y: 0 };                 // circle position in screen pixels
+const aim = { p: [1, 0, 0], init: false };    // aim target direction, physics world (x north, y east, z down)
+const AIM_KEY_RATE = 65 * Math.PI / 180;      // rad/s, keyboard/dpad rotates the aim direction
 function centerStick() { stick.x = window.innerWidth / 2; stick.y = window.innerHeight / 2; }
+// Rotate a physics-frame vector v about unit axis k by ang (right-hand rule).
+function rotAxisP(v, k, ang) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+  const cx = k[1] * v[2] - k[2] * v[1], cy = k[2] * v[0] - k[0] * v[2], cz = k[0] * v[1] - k[1] * v[0];
+  v[0] = v[0] * c + cx * s + k[0] * d * (1 - c);
+  v[1] = v[1] * c + cy * s + k[1] * d * (1 - c);
+  v[2] = v[2] * c + cz * s + k[2] * d * (1 - c);
+}
+// New absolute target direction = camera ray through screen pixel (px, py).
+function aimFromPixel(px, py) {
+  const w = window.innerWidth, h = window.innerHeight;
+  _aimDir.set((px / w) * 2 - 1, -((py / h) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
+  aim.p = toPhysics(_aimDir);
+  aim.init = true;
+}
+// Keyboard / dpad rotate the aim direction: right = turn right (about world down), up = nose up
+// (about the camera right axis).
+function rotateAim(sx, sy, dt) {
+  if (sx) rotAxisP(aim.p, [0, 0, 1], sx * AIM_KEY_RATE * dt);
+  if (sy) {
+    _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    rotAxisP(aim.p, toPhysics(_camRight), sy * AIM_KEY_RATE * dt);
+  }
+  aim.init = true;
+}
 const MODE_ORDER = ['sim', 'realistic', 'instructor'];
 const MODE_BTN = { sim: 'حالت: شبیه‌ساز', realistic: 'حالت: واقع‌گرایانه', instructor: 'حالت: مربی' };
 const MODE_HUD = { sim: 'شبیه‌ساز (مانور آزاد)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
@@ -490,11 +607,14 @@ cv.addEventListener('pointerdown', (e) => {
 });
 cv.addEventListener('pointermove', (e) => {
   if (!input.touch.active || e.pointerId !== input.touch.id) return;
-  // Drag: the circle moves by the finger's travel since the last event.
+  // Drag: the circle moves by the finger's travel since the last event, and the
+  // world direction under the circle becomes the new aim target.
   const dx = e.clientX - input.touch.x, dy = e.clientY - input.touch.y;
   input.touch.x = e.clientX; input.touch.y = e.clientY;
   const p = clampScreen(stick.x + dx, stick.y + dy);
   stick.x = p[0]; stick.y = p[1];
+  stickEl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
+  aimFromPixel(p[0], p[1]);
 });
 function endTouch(e) {
   if (e && input.touch.active && e.pointerId !== undefined && e.pointerId !== input.touch.id) return;
@@ -538,7 +658,7 @@ modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
   if (cobraActive) endCobra();
-  model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false;
+  model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
   centerStick();
   setThrottleUI(1.0);
 };
@@ -592,6 +712,7 @@ function endCobra() {
   input.mode = cobraPrev.mode;
   input.tvc = cobraPrev.tvc;
   setThrottleUI(cobraPrev.throttle);
+  aim.init = false;            // fly straight ahead again after the manoeuvre
   refreshTvcBtn(); refreshMode();
 }
 function startCobra() {
@@ -605,18 +726,10 @@ function startCobra() {
 }
 document.getElementById('cobraBtn').onclick = startCobra;
 
-// Steering vector in screen space: sx = +right, sy = +up, in [-1, 1].
-// Comes from the circle position vs screen centre (always, also after release),
-// plus dpad/keyboard added on top.
-function screenSteer() {
+// Keyboard / dpad deflection in [-1, 1]: x = right, y = up.  It rotates the aim
+// direction (rotateAim) instead of acting like a stick.
+function keySteer() {
   let sx = 0, sy = 0;
-  {
-    // Edge of the screen (inside the circle margin) = full deflection.
-    const pad = STICK_PAD;
-    const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-    sx += (stick.x - cx) / Math.max(cx - pad, 1);
-    sy += -(stick.y - cy) / Math.max(cy - pad, 1);
-  }
   if (input.dp.right) sx += 1;
   if (input.dp.left) sx -= 1;
   if (input.dp.up) sy += 1;
@@ -626,9 +739,8 @@ function screenSteer() {
   if (keys['ArrowUp']) sy += 1;
   if (keys['ArrowDown']) sy -= 1;
   sx = clamp(sx, -1, 1); sy = clamp(sy, -1, 1);
-  // Small dead zone so a circle left near the screen centre flies straight.
-  if (Math.abs(sx) < 0.05) sx = 0;
-  if (Math.abs(sy) < 0.05) sy = 0;
+  const m = Math.hypot(sx, sy);
+  if (m > 1) { sx /= m; sy /= m; }
   return { sx, sy };
 }
 
@@ -654,7 +766,7 @@ function stickState() {
     }
     return { sx: 0, sy: clamp(sy, -1, 1) };
   }
-  return screenSteer();
+  return { sx: 0, sy: 0 };
 }
 
 function readInputs(s, targetPhys) {
@@ -666,12 +778,11 @@ function readInputs(s, targetPhys) {
     // Auto Cobra needs direct surface commands: full aft stick with TVC and AB.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
-  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1) }, STEER[input.mode] || STEER.instructor);
-  const defl = Math.min(1, Math.hypot(s.sx, s.sy));
-  cfg.kTurn *= 0.30 + 0.70 * defl;
-  const T = model.telemetry();
+  // cfg.nose: targetPhys is the direction the NOSE must point; the controller
+  // subtracts the AoA so the flight path and the nose both settle on it.
+  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.instructor);
   const rates = pursuitRates({
-    vel: model.vel, q: model.q, omega: model.omega, alpha: T.alphaDeg * DEG,
+    vel: model.vel, q: model.q, omega: model.omega, alpha: (model.tbl && model.tbl.alpha) || 0,
     mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
     cl: (model.tbl && model.tbl.CL) || 0,
   }, targetPhys, cfg);
@@ -761,8 +872,7 @@ const CAM_VERT = [0.90, 0.985];     // |look.y| (pitch ~64°..80°) where level 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const camLook = new THREE.Vector3(0, 0, 1); // camera look direction (Three world)
 const camUp = new THREE.Vector3(0, 1, 0);   // camera up (perpendicular to camLook)
-const _vDir = new THREE.Vector3(), _lookPt = new THREE.Vector3(), _aimDir = new THREE.Vector3();
-const _axis = new THREE.Vector3(), _qDamp = new THREE.Quaternion(), _carryUp = new THREE.Vector3(), _hzUp = new THREE.Vector3();
+const _vDir = new THREE.Vector3(), _lookPt = new THREE.Vector3(), _aimDir = new THREE.Vector3();const _axis = new THREE.Vector3(), _qDamp = new THREE.Quaternion(), _carryUp = new THREE.Vector3(), _hzUp = new THREE.Vector3();
 function smoothstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
 // Rotate unit vector `cur` toward `target` by fraction k of the angle between them.
 function dampDir(cur, target, k) {
@@ -776,25 +886,6 @@ function dampDir(cur, target, k) {
   _axis.normalize();
   _qDamp.setFromAxisAngle(_axis, ang * k);
   cur.applyQuaternion(_qDamp).normalize();
-}
-
-// Screen position of the circle that actually steers: the dragged circle, or the matching
-// position drawn while steering with keyboard / dpad.
-function aimPixel(s) {
-  const deflected = s.sx !== 0 || s.sy !== 0;
-  if (!input.touch.active && deflected) {
-    return [window.innerWidth / 2 + s.sx * (window.innerWidth / 2 - STICK_PAD),
-            window.innerHeight / 2 - s.sy * (window.innerHeight / 2 - STICK_PAD)];
-  }
-  return [stick.x, stick.y];
-}
-
-// Aim direction in Three coords: the camera ray through the circle (screen centre = ahead).
-function computeTargetDir(s) {
-  const p = aimPixel(s);
-  const w = window.innerWidth, h = window.innerHeight;
-  _aimDir.set((p[0] / w) * 2 - 1, -((p[1] / h) * 2 - 1), 0.5).unproject(camera).sub(camera.position).normalize();
-  return _aimDir;
 }
 
 function updateCamera(dt) {
@@ -851,37 +942,49 @@ function placeCamera() {
   camera.updateMatrixWorld();
 }
 
-// --- Red ring: the direction the fighter is flying right now, projected on the screen ---
-// Like War Thunder Mobile: the red ring chases the circle and disappears when it reaches it.
+// --- Screen markers: circle = aim target, red ring = where the NOSE points --------
+// Both are world directions projected on the screen.  The circle marks aim.p (the
+// direction picked by the last circle drag); the red ring marks the nose (vFwd).
+// The fighter turns its nose to aim.p; when the nose is on it the two markers meet
+// and the ring hides.  No attitude limit: projectDir clamps to the screen edge when
+// a direction points behind the camera.
 const noseEl = document.getElementById('nosering');
+const stickEl = document.getElementById('stick');
 const nose = { x: 0, y: 0, visible: false };
-const _nosePt = new THREE.Vector3(), _noseDir = new THREE.Vector3(), _camFwd = new THREE.Vector3(), _noseFwd = new THREE.Vector3();
+const _prPt = new THREE.Vector3(), _prDir = new THREE.Vector3(), _camFwd = new THREE.Vector3();
 const _camRight = new THREE.Vector3(), _camUp = new THREE.Vector3();
-function updateNoseRing() {
-  const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
-  if (V > 25) toThree(model.vel, _noseFwd).normalize(); else _noseFwd.copy(vFwd).normalize();
-  _nosePt.copy(vPos).addScaledVector(_noseFwd, 2000);
-  camera.getWorldDirection(_camFwd);
-  _noseDir.copy(_nosePt).sub(camera.position);
+const _scrAim = { x: 0, y: 0 }, _scrNose = { x: 0, y: 0 };
+const _dirThree = new THREE.Vector3();
+function projectDir(dirThree, out) {
   const w = window.innerWidth, h = window.innerHeight;
-  let x, y;
-  if (_noseDir.dot(_camFwd) > 1) {
-    tmp.copy(_nosePt).project(camera);
-    x = (tmp.x * 0.5 + 0.5) * w; y = (-tmp.y * 0.5 + 0.5) * h;
+  camera.getWorldDirection(_camFwd);
+  _prDir.copy(dirThree).normalize();
+  if (_prDir.dot(_camFwd) > 0.02) {
+    _prPt.copy(camera.position).addScaledVector(_prDir, 2000).project(camera);
+    out.x = (_prPt.x * 0.5 + 0.5) * w; out.y = (-_prPt.y * 0.5 + 0.5) * h;
   } else {
-    // Nose points behind the camera: put the ring on the matching screen edge.
     _camRight.setFromMatrixColumn(camera.matrixWorld, 0);
     _camUp.setFromMatrixColumn(camera.matrixWorld, 1);
-    const rx = _noseDir.dot(_camRight), ry = _noseDir.dot(_camUp);
+    const rx = _prDir.dot(_camRight), ry = _prDir.dot(_camUp);
     const m = Math.max(Math.abs(rx), Math.abs(ry), 1e-6);
-    x = w * 0.5 + (rx / m) * w * 0.5; y = h * 0.5 - (ry / m) * h * 0.5;
+    out.x = w * 0.5 + (rx / m) * w * 0.5; out.y = h * 0.5 - (ry / m) * h * 0.5;
   }
-  x = clamp(x, 18, w - 18); y = clamp(y, 18, h - 18);
-  nose.x = x; nose.y = y;
-  // Hide the ring once the nose has reached the circle (it merges into it).
-  if (Math.hypot(x - stick.x, y - stick.y) < 14) { nose.visible = false; } else { nose.visible = true; }
+  return out;
+}
+function updateAimAndRing() {
+  const w = window.innerWidth, h = window.innerHeight;
+  // Circle: at the projected aim direction, kept inside the screen margin.
+  projectDir(toThree(aim.p, _dirThree), _scrAim);
+  const c = clampScreen(_scrAim.x, _scrAim.y);
+  stick.x = c[0]; stick.y = c[1];
+  stickEl.style.transform = `translate(${c[0].toFixed(1)}px, ${c[1].toFixed(1)}px)`;
+  stickEl.style.display = 'block';
+  // Red ring: the nose direction.
+  projectDir(vFwd, _scrNose);
+  nose.x = clamp(_scrNose.x, 18, w - 18); nose.y = clamp(_scrNose.y, 18, h - 18);
+  nose.visible = Math.hypot(nose.x - stick.x, nose.y - stick.y) >= 12;
   noseEl.style.display = nose.visible ? 'block' : 'none';
-  if (nose.visible) noseEl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  if (nose.visible) noseEl.style.transform = `translate(${nose.x.toFixed(1)}px, ${nose.y.toFixed(1)}px)`;
 }
 
 function resize() {
@@ -890,22 +993,14 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   if (!stick.x && !stick.y) centerStick();
-  const p = clampScreen(stick.x, stick.y);
-  stick.x = p[0]; stick.y = p[1];
 }
 window.addEventListener('resize', resize);
 resize();
 
-// --- Touch circle: always shown, starts in the centre, moves only by dragging ---
-const stickEl = document.getElementById('stick');
+// --- Touch circle: always shown, drawn at the aim target ---
 const perf = { fps: 0, frameMs: 0, stepMs: 0, stepsPerFrame: 0, physFrameMs: 0,
   frames: 0, frameAcc: 0, physAcc: 0, stepAcc: 0, stepCount: 0, t0: performance.now() };
 const perfEls = { fps: el('perfFps'), frame: el('perfFrame'), step: el('perfStep') };
-function updateStick(s) {
-  const p = aimPixel(s);
-  stickEl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
-  stickEl.style.display = 'block';
-}
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -913,12 +1008,14 @@ function frame(now) {
   let dt = rawDt;
   lastT = now;
   if (dt > 0.1) dt = 0.1;
-  const s = stickState();
+  const s = cobraActive ? stickState() : keySteer();
   steer.sx = s.sx; steer.sy = s.sy;
   updatePlaneTransform();
   updateCamera(dt);
-  const targetThree = computeTargetDir(s);
-  const inp = readInputs(s, toPhysics(targetThree));
+  // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
+  if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
+  if (!cobraActive && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
+  const inp = readInputs(s, aim.p);
   acc += dt;
   let steps = 0;
   const tPhys = performance.now();
@@ -932,10 +1029,9 @@ function frame(now) {
   const T = model.telemetry();
   updatePlaneTransform();
   placeCamera();
+  updateAimAndRing();
   updateNozzles();
   updateFlames(T);
-  updateNoseRing();
-  updateStick(s);
   renderer.render(scene, camera);
   updateHud(T);
 
@@ -960,8 +1056,8 @@ requestAnimationFrame(frame);
 
 // For quick checks from the browser console
 window.__sim3d = {
-  model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, screenSteer, stickState, readInputs, computeTargetDir,
-  stick, nose, centerStick,
+  model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, keySteer, stickState, readInputs,
+  stick, nose, centerStick, aim, aimFromPixel, rotateAim, projectDir, toThree, toPhysics,
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
   NOZ, noz, flames,
 };
