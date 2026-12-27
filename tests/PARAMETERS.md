@@ -1,0 +1,35 @@
+# Su-35S Parameter Register
+
+Requirement 14: values that are not public Su-35S data are marked **EST** and kept in
+`CONST` in `sim/physics.js` so they can be tuned. Values marked **PUB** are rounded
+public / manufacturer-level figures. This is **not** a proprietary War Thunder dataset.
+
+| Parameter | Value | Tag | Source / confidence |
+|---|---:|---|---|
+| Empty-base mass used (`dryMass`) | 17,320 kg | PUB approx | Public Su-35 empty weight is often listed around 17.2–19 t depending on equipment; used as a tunable base. Medium confidence. |
+| Internal fuel (`fuelMax`) | 11,500 kg | PUB approx | Public Su-35 figure ~11,500 kg. Medium confidence. |
+| Wing area (`S`) | 62.0 m² | PUB | Widely published Su-27/35 family figure. High confidence. |
+| Span (`b`) | 15.3 m | PUB | Widely published. High confidence. |
+| MAC (`c`) | 5.0 m | EST | Approximate from planform. Low–medium confidence. |
+| Inertia `Ixx/Iyy/Izz` | 70k / 250k / 320k kg·m² | EST | Generic twin-engine fighter estimates at 25 t; scaled linearly with mass. Low confidence. |
+| Engine dry thrust (per engine) | 86 kN | PUB approx | AL-41F1S public dry rating ~86 kN. Medium confidence. |
+| Engine afterburner thrust (per engine) | 142 kN | PUB approx | AL-41F1S public AB rating ~142 kN. Medium confidence. |
+| Idle thrust | 7 kN | EST | Tunable. Low confidence. |
+| Spool up/down time constants | 1.25 s / 2.1 s | EST | Tunable response lag. Low confidence. |
+| Dry / AB SFC | 2.2e-5 / 5.8e-5 kg/(N·s) | EST | Typical fighter turbofan range. Low–medium confidence. |
+| TVC max deflection / slew | 15° / 60°/s | EST | Su-35 TVC is public; exact limits are estimates. Low–medium confidence. |
+| `Cm_de`, `Cm_q`, `Cm_alpha`, `Cm_post` | 1.30, -50, -0.45, -0.01 | EST | Tuned to give ~20°/s sustainable pitch, ~7–8 G loops, and a controllable Cobra with TVC. Low confidence. |
+| `Cl_da`, `Cl_p`, `Cl_beta` | 0.18, -1.0, -0.09 | EST | Tuned to give ~80–90°/s roll. Low confidence. |
+| `Cn_dr`, `Cn_r`, `Cn_beta` | 0.09, -0.9, 0.32 | EST | Generic fighter weathercock/damping values. Low confidence. |
+| `deltaMax`, surface rate | 25° / 2.4 s⁻¹ | EST | Actuator/limit estimate. Low confidence. |
+| Lift curve `CL_T`, post-stall drag `CD_POST` | tables | EST | Generic fighter attached + post-stall shapes. Low confidence. |
+| `CD0`, induced factor | 0.022, 0.105 | EST | Generic fighter estimate; tuned to ~L/D 10 subsonic. Low confidence. |
+| Structural G warning | 10.5 G | EST | Display warning only; not a hard limiter. Low confidence. |
+| Atmosphere | ISA 0–25 km | PUB | Standard atmosphere equations. High confidence. |
+
+## Physics step
+- Fixed 1/120 s. If the caller supplies a larger `dt` (low FPS), `FlightModel.step`
+  divides it into up to 12 equal substeps. Test `13-lowfps` compares 120/60/30/15/10 fps.
+- Orientation uses a quaternion (body → world) and integrates angular velocity with
+  rigid-body Euler equations. No Euler-angle clamp exists anywhere.
+- Body axes: x forward, y right, z down. World axes: x north, y east, z down.

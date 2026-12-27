@@ -9,9 +9,9 @@
   body { font-family: Tahoma, sans-serif; color: #e8eef5; user-select: none; -webkit-user-select: none; }
   #cv { position: fixed; inset: 0; display: block; touch-action: none; width: 100%; height: 100%; }
   #hud {
-    position: fixed; top: 10px; right: 10px; padding: 10px 12px;
+    position: fixed; top: 10px; right: 10px; padding: 8px 10px;
     background: rgba(10,18,28,.72); border: 1px solid rgba(130,180,220,.25);
-    border-radius: 10px; font-size: 12px; line-height: 1.75; min-width: 150px;
+    border-radius: 10px; font-size: 11px; line-height: 1.6; min-width: 160px;
     backdrop-filter: blur(6px); pointer-events: none;
   }
   #hud b { color: #9fd0f0; }
@@ -67,6 +67,10 @@
   }
   #reticle.direct { border-color: rgba(255,190,95,.95); box-shadow: 0 0 12px rgba(255,170,60,.45), inset 0 0 10px rgba(255,170,60,.22); }
   #reticle.direct::before { background: rgba(255,190,95,.95); }
+  @media (max-width: 640px) {
+    #hud { top: 6px; right: 6px; font-size: 9px; line-height: 1.45; padding: 6px 7px; max-width: 58vw; min-width: 0; box-sizing: border-box; }
+    #hint { top: 6px; left: 6px; font-size: 8px; line-height: 1.45; padding: 5px 6px; max-width: 112px; opacity: .82; }
+  }
 </style>
 </head>
 <body>
@@ -75,23 +79,25 @@
 <div id="reticle"></div>
 
 <div id="hud">
-  <div><b>Su-35 — سه‌بعدی</b></div>
-  <div>سرعت: <span id="spd">0</span> km/h</div>
-  <div>ارتفاع: <span id="alt">0</span> m</div>
-  <div>AoA: <span id="aoa">0</span>° &nbsp; β: <span id="beta">0</span>°</div>
-  <div>پیچ: <span id="pitch">0</span>° &nbsp; رول: <span id="roll">0</span>°</div>
-  <div>گاز: <span id="thr">0</span>% &nbsp; نازل: <span id="noz">0</span>°</div>
+  <div><b>Su-35S — سه‌بعدی</b></div>
+  <div>IAS: <span id="ias">0</span> &nbsp; TAS: <span id="tas">0</span> km/h &nbsp; M: <span id="mach">0.00</span></div>
+  <div>ارتفاع: <span id="alt">0</span> m &nbsp; VS: <span id="vs">0</span> m/s</div>
+  <div>AoA: <span id="aoa">0</span>° &nbsp; β: <span id="beta">0</span>° &nbsp; G: <span id="gload">1.0</span></div>
+  <div>پیچ: <span id="pitch">0</span>° &nbsp; رول: <span id="roll">0</span>° &nbsp; رول پیوسته: <span id="rolltot">0</span>°</div>
+  <div>نرخ رول/پیچ/یاو: <span id="rates">0/0/0</span>°/s</div>
+  <div>گاز: <span id="thr">0</span>% &nbsp; RPM: <span id="rpm">0</span>% &nbsp; AB: <span id="ab">خاموش</span></div>
+  <div>سوخت: <span id="fuel">0</span> kg &nbsp; نازل: <span id="noz">0</span>°</div>
   <div>TVC: <span id="tvcs">خاموش</span></div>
-  <div>حالت: <span id="mode">هدایت</span></div>
+  <div>حالت: <span id="mode">مربی</span></div>
   <div id="status" class="ok">پرواز عادی</div>
 </div>
 
 <div id="hint">
   دایره = اهرم کنترل. انگشت را بکش:<br>
-  راست/چپ = گردش با غلت خودکار، بالا = بالا کشیدن، پایین = شیرجه، مورب = ترن با کشش.<br>
-  رها کنی خودش صاف و هم‌سطح می‌شود.<br>
-  «حالت: مانور» = کنترل مستقیم سکان‌ها (کبرا، رول، لوپ).<br>
-  کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، R ریست.<br>
+  راست/چپ = رول پیوسته، بالا = کشیدن، پایین = شیرجه، مورب = ترکیبی.<br>
+  دکمهٔ حالت: مربی (کمک ملایم) ← واقع‌گرایانه ← شبیه‌ساز (سکان مستقیم).<br>
+  در شبیه‌ساز هیچ محدودیت زاویه‌ای نیست؛ رها کردن = نگه‌داشتن وضعیت.<br>
+  کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
 
@@ -283,8 +289,16 @@ let acc = 0, lastT = performance.now();
 const input = {
   dragging: false, ax: 0, ay: 0, dx: 0, dy: 0,
   dp: { up: false, down: false, left: false, right: false },
-  throttle: 0.7, tvc: false, mode: 'assist',
+  throttle: 0.7, tvc: false, mode: 'instructor',
 };
+const MODE_ORDER = ['sim', 'realistic', 'instructor'];
+const MODE_BTN = { sim: 'حالت: شبیه‌ساز', realistic: 'حالت: واقع‌گرایانه', instructor: 'حالت: مربی' };
+const MODE_HUD = { sim: 'شبیه‌ساز (سکان مستقیم)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
+function cycleMode() {
+  const i = MODE_ORDER.indexOf(input.mode);
+  input.mode = MODE_ORDER[(i + 1) % MODE_ORDER.length];
+  refreshMode();
+}
 const STICK_R = () => Math.min(window.innerWidth, window.innerHeight) * 0.16;
 
 cv.addEventListener('pointerdown', (e) => {
@@ -325,17 +339,18 @@ tvcBtn.onclick = () => { input.tvc = !input.tvc; refreshTvcBtn(); };
 const modeBtn = document.getElementById('modeBtn');
 const modeHud = document.getElementById('mode');
 function refreshMode() {
-  const direct = input.mode === 'direct';
-  modeBtn.textContent = direct ? 'حالت: مانور' : 'حالت: هدایت';
-  modeBtn.classList.toggle('on', direct);
-  modeHud.textContent = direct ? 'مانور (مستقیم)' : 'هدایت (FCS)';
-  reticle.classList.toggle('direct', direct);
+  const sim = input.mode === 'sim';
+  modeBtn.textContent = MODE_BTN[input.mode] || MODE_BTN.instructor;
+  modeBtn.classList.toggle('on', sim);
+  modeHud.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
+  reticle.classList.toggle('direct', sim);
 }
-modeBtn.onclick = () => { input.mode = input.mode === 'direct' ? 'assist' : 'direct'; refreshMode(); };
+modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
+  if (cobraActive) endCobra();
   model.reset(); endDrag(); camInit = false;
-  input.throttle = 0.7; thrSlider.value = 70; thrLabel.textContent = '70';
+  setThrottleUI(0.7);
 };
 
 const keys = {};
@@ -355,10 +370,13 @@ window.addEventListener('keyup', (e) => { keys[e.key] = false; });
 // --- Assisted FCS ("هدایت"): rate command with bank-to-turn, AoA limiter, auto-level on release ---
 const DEG = Math.PI / 180;
 const CTRL = {
-  ROLL_MAX: 220 * DEG, PITCH_MAX: 120 * DEG,
-  BANK_MAX: 180 * DEG, BANK_GAIN: 6.0,
-  AOA_LIMIT: 35 * DEG, K_LIM: 5.0, NEG_LIMIT: 20 * DEG,
-  K_AOA: 5.0, GAMMA_GAIN: 0.5,
+  // Rate limits for FBW modes. These are handling qualities, not attitude limits.
+  ROLL_MAX: 2.2,          // rad/s (~126 deg/s)
+  PITCH_MAX: 0.35,        // rad/s (~20 deg/s), sustainable ~8G at 720 km/h
+  YAW_MAX: 0.35,          // rad/s
+  SOFT_ROLL_GAIN: 0.45,   // instructor gentle wing-level
+  SOFT_PITCH_GAIN: 0.35,  // instructor gentle pitch-level
+  SOFT_RATE_MAX: 0.16,    // rad/s cap for auto-level (gentle)
 };
 function wrapPi(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 function bankOf(q) { return Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2])); }
@@ -370,75 +388,80 @@ function alphaForCL(cl) {
   if (cl <= 0.92) return cl * (10 / 0.92) * DEG;
   return (10 + (cl - 0.92) * 19.2) * DEG;
 }
-// Stick (sx: +right, sy: +pull) -> desired body rates (rad/s) for the FCS in physics.js
-function controlRates(sx, sy) {
+// Stick (sx: +right, sy: +pull) -> desired body rates (rad/s) for FBW modes.
+// No attitude limit is ever applied: repeated rolls and loops can continue forever.
+function controlRates(sx, sy, mode, yawIn) {
   const q = model.q;
   const bank = bankOf(q);
   const pitchAtt = pitchAttOf(q);
-  const gamma = gammaOf();
-  const alpha = model.tbl.alpha || 0;
-  const nearVertical = Math.abs(pitchAtt) > 70 * DEG;
-  // Roll: stick commands roll rate directly (no bank-angle limit -> full 360 deg possible)
-  let pDes;
-  const mag = Math.pow(Math.abs(sx), 0.5);
+  const mag = Math.pow(Math.min(Math.abs(sx), 1), 0.6);
+  let pDes, qDes;
+  const assist = mode === 'instructor';
   if (Math.abs(sx) > 0.05) {
     pDes = Math.sign(sx) * mag * CTRL.ROLL_MAX;
-  } else if (Math.abs(sy) <= 0.05) {
-    // neutral stick: auto-level roll (return to wings level)
-    pDes = nearVertical ? 0 : clamp(-CTRL.BANK_GAIN * wrapPi(bank), -CTRL.ROLL_MAX, CTRL.ROLL_MAX);
+  } else if (assist) {
+    // gentle wing leveling only; pilot input always overrides
+    pDes = clamp(-CTRL.SOFT_ROLL_GAIN * wrapPi(bank), -CTRL.SOFT_RATE_MAX, CTRL.SOFT_RATE_MAX);
   } else {
-    pDes = 0; // pulling/pushing: hold current roll
+    pDes = 0; // realistic: hold current bank on release
   }
-  // Pitch: stick commands pitch rate; neutral stick holds altitude / level turn with auto AoA
-  let qDes;
   if (Math.abs(sy) > 0.05) {
     qDes = clamp(sy, -1, 1) * CTRL.PITCH_MAX;
+  } else if (assist) {
+    // gentle pitch leveling toward horizon attitude; never a hard AoA limiter
+    qDes = clamp(-CTRL.SOFT_PITCH_GAIN * pitchAtt, -CTRL.SOFT_RATE_MAX, CTRL.SOFT_RATE_MAX);
   } else {
-    const W = (model.mass || CONST.dryMass) * CONST.g;
-    const qS = Math.max((model.tbl.qbar || 0) * CONST.S, 1);
-    const nDes = 1 / Math.max(Math.abs(Math.cos(bank)), 0.09);
-    let aReq = alphaForCL(nDes * W / qS);
-    aReq -= CTRL.GAMMA_GAIN * gamma;
-    aReq = clamp(aReq, -14 * DEG, CTRL.AOA_LIMIT);
-    qDes = clamp(CTRL.K_AOA * (aReq - alpha), -CTRL.PITCH_MAX, CTRL.PITCH_MAX);
+    qDes = 0; // realistic: hold current attitude on release
   }
-  // AoA limiter (soft): never let a neutral/manoeuvring command exceed the envelope
-  const allowed = CTRL.K_LIM * (CTRL.AOA_LIMIT - alpha);
-  if (qDes > allowed) qDes = allowed;
-  if (alpha < -CTRL.NEG_LIMIT) qDes = Math.max(qDes, CTRL.K_LIM * (-CTRL.NEG_LIMIT - alpha));
-  return { roll: pDes, pitch: qDes, yaw: 0 };
+  return { roll: pDes, pitch: qDes, yaw: clamp(yawIn || 0, -1, 1) * CTRL.YAW_MAX };
 }
 
-// --- Auto Cobra maneuver ---
+// --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
 let cobraActive = false;
-let cobraStart = 0;
-let cobraPrevMode = 'assist';
+let cobraPhase = 'pull';
+let cobraPhaseT = 0;
+let cobraPeak = 0;
+const cobraPrev = { mode: 'instructor', tvc: false, throttle: 0.7 };
+function setThrottleUI(v) {
+  input.throttle = v; thrSlider.value = Math.round(v * 100); thrLabel.textContent = String(Math.round(v * 100));
+}
+function endCobra() {
+  cobraActive = false;
+  input.mode = cobraPrev.mode;
+  input.tvc = cobraPrev.tvc;
+  setThrottleUI(cobraPrev.throttle);
+  refreshTvcBtn(); refreshMode();
+}
 function startCobra() {
-  cobraPrevMode = input.mode;
-  input.mode = 'direct';
+  if (cobraActive) { endCobra(); return; }
+  cobraPrev.mode = input.mode; cobraPrev.tvc = input.tvc; cobraPrev.throttle = input.throttle;
+  input.mode = 'sim'; // direct surfaces + TVC, no AoA limiter
   input.tvc = true;
-  refreshTvcBtn();
-  input.throttle = 1;
-  thrSlider.value = 100; thrLabel.textContent = '100';
-  cobraActive = true;
-  cobraStart = performance.now() / 1000;
-  refreshMode();
+  refreshTvcBtn(); refreshMode();
+  setThrottleUI(1);
+  cobraActive = true; cobraPhase = 'pull'; cobraPhaseT = performance.now() / 1000; cobraPeak = 0;
 }
 document.getElementById('cobraBtn').onclick = startCobra;
 
 function stickState() {
   if (cobraActive) {
     const now = performance.now() / 1000;
-    const t = now - cobraStart;
+    const T = model.telemetry();
+    if (T.alphaDeg > cobraPeak) cobraPeak = T.alphaDeg;
+    const pt = now - cobraPhaseT;
     let sy = 0;
-    if (t < 0.45) sy = 1.0;        // pull up
-    else if (t < 0.95) sy = -0.7;  // push to stop rotation
-    else if (t < 2.1) sy = -0.15;  // hold nose up briefly
-    else {
-      cobraActive = false;
-      input.mode = cobraPrevMode;
-      refreshMode();
-      sy = 0;
+    if (cobraPhase === 'pull') {
+      sy = 1; // full aft stick, TVC on, afterburner on
+      if (T.alphaDeg >= 105 || pt > 6.5) {
+        cobraPhase = 'hold'; cobraPhaseT = now;
+        input.tvc = false; refreshTvcBtn(); setThrottleUI(0.85);
+      }
+    } else if (cobraPhase === 'hold') {
+      sy = 0; // release: nose stays up by inertia / post-stall flow
+      if (pt > 1.0) { cobraPhase = 'recover'; cobraPhaseT = now; setThrottleUI(1); }
+    } else {
+      sy = -0.42; // nose-down recovery with power to regain energy
+      if ((T.alphaDeg < 20 && T.pitchDeg < 15) || pt > 4.5) { endCobra(); sy = 0; }
     }
     return { sx: 0, sy: clamp(sy, -1, 1) };
   }
@@ -457,36 +480,48 @@ function stickState() {
 
 function readInputs(s) {
   const base = { throttle: input.throttle, tvc: input.tvc };
-  if (input.mode === 'direct') {
-    let yaw = 0;
-    if (keys['q'] || keys['Q']) yaw -= 1;
-    if (keys['e'] || keys['E']) yaw += 1;
-    // Rate command (no AoA/bank limits): allows continuous 360 deg rolls.
-    return Object.assign({ rates: { roll: s.sx * (4.0), pitch: s.sy * (2.2), yaw: clamp(yaw, -1, 1) * 2.0 }, unlimited: true }, base);
+  let yaw = 0;
+  if (keys['q'] || keys['Q']) yaw -= 1;
+  if (keys['e'] || keys['E']) yaw += 1;
+  if (input.mode === 'sim') {
+    // Simulator: direct surface commands, no artificial attitude/AoA limit.
+    return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
-  return Object.assign({ rates: controlRates(s.sx, s.sy) }, base);
+  return Object.assign({ rates: controlRates(s.sx, s.sy, input.mode, yaw) }, base);
 }
 
 // --- HUD ---
 const el = (id) => document.getElementById(id);
 const els = {
-  spd: el('spd'), alt: el('alt'), aoa: el('aoa'), beta: el('beta'),
+  alt: el('alt'), aoa: el('aoa'), beta: el('beta'),
   pitch: el('pitch'), roll: el('roll'), thr: el('thr'), noz: el('noz'),
   tvcs: el('tvcs'), status: el('status'), mode: el('mode'),
+  ias: el('ias'), tas: el('tas'), mach: el('mach'), vs: el('vs'), gload: el('gload'),
+  rates: el('rates'), rpm: el('rpm'), ab: el('ab'), fuel: el('fuel'), rolltot: el('rolltot'),
 };
 function updateHud(T) {
-  els.spd.textContent = T.spdKmh.toFixed(0);
+  els.ias.textContent = (T.iasKmh || 0).toFixed(0);
+  els.tas.textContent = (T.tasKmh || 0).toFixed(0);
+  els.mach.textContent = (T.mach || 0).toFixed(2);
   els.alt.textContent = T.alt.toFixed(0);
+  els.vs.textContent = (T.vsMs || 0).toFixed(1);
   els.aoa.textContent = T.alphaDeg.toFixed(0);
   els.beta.textContent = T.betaDeg.toFixed(0);
+  els.gload.textContent = (T.gForce || 1).toFixed(1);
   els.pitch.textContent = T.pitchDeg.toFixed(0);
   els.roll.textContent = T.rollDeg.toFixed(0);
+  els.rolltot.textContent = (T.rollTotalDeg || 0).toFixed(0);
+  els.rates.textContent = (T.rollRateDeg || 0).toFixed(0) + '/' + (T.pitchRateDeg || 0).toFixed(0) + '/' + (T.yawRateDeg || 0).toFixed(0);
   els.thr.textContent = Math.round(T.throttle * 100);
+  els.rpm.textContent = (T.rpm || 0).toFixed(0);
+  els.ab.textContent = T.afterburner ? 'روشن' : 'خاموش';
+  els.fuel.textContent = Math.round(T.fuel || 0);
   els.noz.textContent = T.nozzlePitchDeg.toFixed(0);
   els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
   if (T.alphaDeg > 34) { els.status.textContent = 'استال / مانور بالا'; els.status.className = 'warn'; }
-  else { els.status.textContent = input.mode === 'direct' ? 'کنترل مستقیم' : 'پرواز عادی'; els.status.className = 'ok'; }
-  els.mode.textContent = input.mode === 'direct' ? 'مانور (مستقیم)' : 'هدایت (FCS)';
+  else if (T.overG) { els.status.textContent = 'بار بالا (G)'; els.status.className = 'warn'; }
+  else { els.status.textContent = input.mode === 'sim' ? 'کنترل مستقیم' : (input.mode === 'realistic' ? 'پرواز واقع‌گرایانه' : 'پرواز عادی'); els.status.className = 'ok'; }
+  els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
 }
 
 // --- 3D helpers ---
@@ -554,12 +589,12 @@ function frame(now) {
   const s = stickState();
   const inp = readInputs(s);
   let steps = 0;
-  while (acc >= FIXED && steps < 10) {
+  while (acc >= FIXED && steps < 16) {
     model.step(FIXED, inp);
     acc -= FIXED;
     steps++;
   }
-  if (steps === 10) acc = 0;
+  if (steps === 16) acc = 0;
   const T = model.telemetry();
   updatePlaneTransform();
   updateCamera(dt);
