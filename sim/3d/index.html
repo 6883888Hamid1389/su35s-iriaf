@@ -355,9 +355,9 @@ window.addEventListener('keyup', (e) => { keys[e.key] = false; });
 // --- Assisted FCS ("هدایت"): rate command with bank-to-turn, AoA limiter, auto-level on release ---
 const DEG = Math.PI / 180;
 const CTRL = {
-  ROLL_MAX: 160 * DEG, PITCH_MAX: 90 * DEG,
-  BANK_MAX: 85 * DEG, BANK_GAIN: 6.0,
-  AOA_LIMIT: 28 * DEG, K_LIM: 5.0, NEG_LIMIT: 18 * DEG,
+  ROLL_MAX: 220 * DEG, PITCH_MAX: 120 * DEG,
+  BANK_MAX: 180 * DEG, BANK_GAIN: 6.0,
+  AOA_LIMIT: 35 * DEG, K_LIM: 5.0, NEG_LIMIT: 20 * DEG,
   K_AOA: 5.0, GAMMA_GAIN: 0.5,
 };
 function wrapPi(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
@@ -378,16 +378,16 @@ function controlRates(sx, sy) {
   const gamma = gammaOf();
   const alpha = model.tbl.alpha || 0;
   const nearVertical = Math.abs(pitchAtt) > 70 * DEG;
-  // Roll: stick commands bank angle; neutral stick auto-levels (only when not pulling/pushing)
+  // Roll: stick commands roll rate directly (no bank-angle limit -> full 360 deg possible)
   let pDes;
+  const mag = Math.pow(Math.abs(sx), 0.5);
   if (Math.abs(sx) > 0.05) {
-    const mag = Math.pow(Math.abs(sx), 0.6);
-    if (nearVertical) pDes = Math.sign(sx) * CTRL.ROLL_MAX;
-    else pDes = clamp(CTRL.BANK_GAIN * wrapPi(Math.sign(sx) * mag * CTRL.BANK_MAX - bank), -CTRL.ROLL_MAX, CTRL.ROLL_MAX);
+    pDes = Math.sign(sx) * mag * CTRL.ROLL_MAX;
   } else if (Math.abs(sy) <= 0.05) {
+    // neutral stick: auto-level roll (return to wings level)
     pDes = nearVertical ? 0 : clamp(-CTRL.BANK_GAIN * wrapPi(bank), -CTRL.ROLL_MAX, CTRL.ROLL_MAX);
   } else {
-    pDes = 0; // pulling/pushing straight: hold current roll (keeps loops clean)
+    pDes = 0; // pulling/pushing: hold current roll
   }
   // Pitch: stick commands pitch rate; neutral stick holds altitude / level turn with auto AoA
   let qDes;
@@ -462,7 +462,7 @@ function readInputs(s) {
     if (keys['q'] || keys['Q']) yaw -= 1;
     if (keys['e'] || keys['E']) yaw += 1;
     // Rate command (no AoA/bank limits): allows continuous 360 deg rolls.
-    return Object.assign({ rates: { roll: s.sx * (3.5), pitch: s.sy * (2.0), yaw: clamp(yaw, -1, 1) * 1.5 }, unlimited: true }, base);
+    return Object.assign({ rates: { roll: s.sx * (4.0), pitch: s.sy * (2.2), yaw: clamp(yaw, -1, 1) * 2.0 }, unlimited: true }, base);
   }
   return Object.assign({ rates: controlRates(s.sx, s.sy) }, base);
 }

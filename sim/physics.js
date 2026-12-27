@@ -128,6 +128,7 @@ export class FlightModel {
     this.buffet = 0;
     this.fuel = CONST.fuelMax;
     this.engineOmega = 0.7; // 0..1 spool
+    this.surfPitch = 0; this.surfRoll = 0; this.surfYaw = 0;
     this.mass = CONST.dryMass + this.fuel;
     this.tbl = { alpha: 0, beta: 0, V: 0, qbar: 0, CL: 0, CD: 0, thrust: 0, mach: 0 };
   }
@@ -150,8 +151,13 @@ export class FlightModel {
     const qbar = 0.5 * rho * V * V;
 
     const sgn = alpha >= 0 ? 1 : -1;
-    const CL = sgn * table(A_DEG, CL_T, alphaDeg);
-    const CD = table(A_DEG, CD_T, alphaDeg);
+    let CL = sgn * table(A_DEG, CL_T, alphaDeg);
+    let CD = table(A_DEG, CD_T, alphaDeg);
+    // compressibility wave drag near Mach 1
+    CD += 0.06 * Math.exp(-Math.pow((mach - 1.0) / 0.12, 2));
+    // ground effect (lift increase near ground)
+    const geAlt = alt < C.b ? 1 + 0.35 * (1 - alt / C.b) : 1;
+    CL *= geAlt;
 
     const stallRad = C.alphaStallDeg * Math.PI / 180;
     const Cm0 = alphaDeg <= C.alphaStallDeg
@@ -162,7 +168,9 @@ export class FlightModel {
     const dampEff = clamp((120 - alphaDeg) / 85, 0.35, 1);
     // speed-dependent control authority (WT style)
     const auth = V <= C.effSpeed ? 1 : Math.max(C.effMin, Math.pow(C.effSpeed / Math.max(V, 1), C.effPower));
-    const eff = effBase * auth;
+    // Mach effect on control authority (transonic bump then high-Mach drop)
+    const machAuth = mach < 0.8 ? 1.0 : (mach > 1.2 ? 0.78 : 1.0 + 0.12 * Math.sin((mach - 0.8) / 0.4 * Math.PI));
+    const eff = effBase * auth * machAuth;
 
     let pitch = clamp(inp.pitch || 0, -1, 1);
     let roll = clamp(inp.roll || 0, -1, 1);
@@ -218,6 +226,13 @@ export class FlightModel {
       }
     }
 
+    // Control surface rate limiting (realistic actuator lag)
+    const SR = 2.2; // command units per second
+    this.surfPitch = this.surfPitch + clamp(pitch - this.surfPitch, -SR * dt, SR * dt);
+    this.surfRoll = this.surfRoll + clamp(roll - this.surfRoll, -SR * dt, SR * dt);
+    this.surfYaw = this.surfYaw + clamp(yaw - this.surfYaw, -SR * dt, SR * dt);
+    pitch = this.surfPitch; roll = this.surfRoll; yaw = this.surfYaw;
+
     let tauPitch = qSc * (Cm0 + C.Cm_de * pitch * eff + C.Cm_q * dampEff * this.omega[1] * rateScale);
     let tauRoll = qSb * (C.Cl_beta * beta + C.Cl_da * roll * eff + C.Cl_p * dampEff * this.omega[0] * yawRateScale);
     let tauYaw = qSb * (C.Cn_beta * beta + C.Cn_dr * yaw * eff + C.Cn_r * dampEff * this.omega[2] * yawRateScale);
@@ -255,7 +270,7 @@ export class FlightModel {
 
     const F_thrust = [T, 0, 0];
 
-    // Stall buffet & asymmetric departure
+    // Stall buffet & asymmetric departure / wing rock
     this.buffet = 0;
     if (alphaDeg > C.alphaCritDeg && V > 8) {
       const over = (alphaDeg - C.alphaCritDeg) / 55;
@@ -263,10 +278,16 @@ export class FlightModel {
       const wob = Math.sin(this.time * 7.3 + beta * 5) * 0.6 + Math.sin(this.time * 2.1) * 0.4;
       tauRoll += qSb * 0.012 * over * (beta * 6 + wob);
       tauYaw += qSb * 0.005 * over * (beta * 4 + wob * 0.5);
+      // wing rock at high alpha
+      if (alphaDeg > 25) {
+        const amp = (alphaDeg - 25) / 35;
+        tauRoll += qSb * 0.018 * amp * Math.sin(this.time * 2.4 + alpha * 4);
+      }
     }
 
-    // Euler equations
-    const I = [C.Ixx, C.Iyy, C.Izz];
+    // Euler equations (inertia scales with mass)
+    const massRatio = this.mass / 25000;
+    const I = [C.Ixx * massRatio, C.Iyy * massRatio, C.Izz * massRatio];
     const tau = [tauRoll, tauPitch, tauYaw];
     const w = this.omega;
     const Iw = [I[0] * w[0], I[1] * w[1], I[2] * w[2]];
