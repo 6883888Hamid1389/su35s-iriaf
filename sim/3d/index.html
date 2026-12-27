@@ -354,10 +354,10 @@ window.addEventListener('keyup', (e) => { keys[e.key] = false; });
 // --- Assisted FCS ("هدایت"): rate command with bank-to-turn, AoA limiter, auto-level on release ---
 const DEG = Math.PI / 180;
 const CTRL = {
-  ROLL_MAX: 140 * DEG, PITCH_MAX: 80 * DEG,
-  BANK_MAX: 85 * DEG, BANK_GAIN: 4.0,
-  AOA_LIMIT: 25 * DEG, K_LIM: 4.0, NEG_LIMIT: 16 * DEG,
-  K_AOA: 3.5, GAMMA_GAIN: 0.6,
+  ROLL_MAX: 160 * DEG, PITCH_MAX: 90 * DEG,
+  BANK_MAX: 85 * DEG, BANK_GAIN: 6.0,
+  AOA_LIMIT: 28 * DEG, K_LIM: 5.0, NEG_LIMIT: 18 * DEG,
+  K_AOA: 5.0, GAMMA_GAIN: 0.5,
 };
 function wrapPi(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 function bankOf(q) { return Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2])); }
@@ -514,8 +514,8 @@ resize();
 // --- Stick handle: circle sits at screen centre and moves with the stick deflection ---
 const reticle = document.getElementById('reticle');
 function updateReticle(s) {
-  const r = STICK_R();
-  reticle.style.transform = 'translate(' + (s.sx * r).toFixed(1) + 'px,' + (-s.sy * r).toFixed(1) + 'px)';
+  // Keep the aiming circle fixed at the screen centre at all times.
+  reticle.style.transform = 'translate(0px, 0px)';
 }
 
 function frame(now) {
