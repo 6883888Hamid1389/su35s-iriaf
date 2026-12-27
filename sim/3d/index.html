@@ -416,10 +416,19 @@ const DEG = Math.PI / 180;
 // fighter may maneuver (load/AoA/roll limits); no attitude limit is applied, so
 // rotations stay unlimited. The fighter rolls its lift vector toward the circle
 // direction and pulls as needed.
+// Public Su-27/Su-35 figures used here: +9G limit, sustained turn ~21–23°/s
+// (DCS Su-27 ~21°/s at ~880 km/h, Flanker manual 22.5°/s sustained, 28.5°/s
+// instantaneous), max roll rate ~180°/s at ~700 km/h clean (Su-27 manual).
+// kTurn is the pursuit gain: it must be high enough that a circle at the screen
+// edge commands (and the fighter reaches) its full load factor at corner speed.
+// The camera follows the flight path, so the aim angle left over for the turn is
+// (circle aim angle − camera lag); the gain is raised to reach the load limit in
+// that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
+// deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 2.2, nMax: 11.5, alphaMax: 30 * DEG, rollMax: 3.4, pitchMax: 0.70, kRoll: 4.2, kPitch: 3.4, yawMax: 0.50 },
-  realistic:  { kTurn: 1.6, nMax: 9.5,  alphaMax: 27 * DEG, rollMax: 2.6, pitchMax: 0.55, kRoll: 3.5, kPitch: 2.8, yawMax: 0.40 },
-  instructor: { kTurn: 1.1, nMax: 7.0,  alphaMax: 24 * DEG, rollMax: 1.8, pitchMax: 0.40, kRoll: 3.0, kPitch: 2.2, yawMax: 0.35 },
+  sim:        { kTurn: 5.0, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 3.6,  pitchMax: 0.70, kRoll: 4.6, kPitch: 3.4, yawMax: 0.50 },
+  realistic:  { kTurn: 5.0, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 3.14, pitchMax: 0.60, kRoll: 4.2, kPitch: 3.0, yawMax: 0.40 },
+  instructor: { kTurn: 3.8, nMax: 8.0,  alphaMax: 25 * DEG, rollMax: 2.8,  pitchMax: 0.50, kRoll: 3.8, kPitch: 2.6, yawMax: 0.35 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
@@ -511,6 +520,8 @@ function readInputs(s, targetPhys) {
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
   const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1) }, STEER[input.mode] || STEER.instructor);
+  const defl = Math.min(1, Math.hypot(s.sx, s.sy));
+  cfg.kTurn *= 0.30 + 0.70 * defl;
   const T = model.telemetry();
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: T.alphaDeg * DEG,
@@ -677,12 +688,18 @@ function updateCamera(dt) {
     }
   }
   camUp.copy(_carryUp);
+  placeCamera();
+}
 
-  // Camera sits behind along camLook, slightly above along camUp, and looks ahead.
+// Put the camera behind the aircraft for its current position. Called again after the
+// physics steps so the camera and the drawn aircraft use the same aircraft position;
+// otherwise the aircraft jumps forward/back by speed × frame-time when the frame time
+// changes, which shows as screen shake.
+function placeCamera() {
   camPos.copy(vPos).addScaledVector(camLook, -CAM_BACK).addScaledVector(camUp, CAM_UP);
   camera.position.copy(camPos);
   camera.up.copy(camUp);
-  camera.lookAt(_lookPt.copy(camPos).add(camLook));
+  camera.lookAt(_lookPt.copy(camPos).addScaledVector(camLook, 1));
   camera.updateMatrixWorld();
 }
 
@@ -766,6 +783,7 @@ function frame(now) {
   if (steps === 16) acc = 0;
   const T = model.telemetry();
   updatePlaneTransform();
+  placeCamera();
   updateNoseRing();
   updateStick(s);
   renderer.render(scene, camera);

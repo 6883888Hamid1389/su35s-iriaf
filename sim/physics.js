@@ -123,7 +123,7 @@ export const CONST = {
   Cm0: 0.020,            // small positive zero-alpha moment (trim near ~2.5 deg)
   Cm_de: 1.30,
   Cm_q: -45,
-  Cl_da: 0.18,
+  Cl_da: 0.36,           // aileron roll authority: tuned to Su-27/35 manual max roll rate ~180°/s at ~700 km/h clean
   Cl_p: -1.0,
   Cl_beta: -0.09,
   Cl_r: 0.02,
