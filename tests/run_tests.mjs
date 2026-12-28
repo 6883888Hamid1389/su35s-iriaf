@@ -623,8 +623,42 @@ function test18() {
   return ok;
 }
 
+
+// --- Test 19: quaternion stability under continuous and combined rotations -----------
+function test19() {
+  const m = init({ V: 220, alt: 3000, fuel: 7000, spool: 0.85, throttle: 0.85 });
+  let maxNormDev = 0, maxJumpDeg = 0, hadNaN = false, allFinite = true;
+  let prevQ = m.q.slice();
+  const N = 6 * 120;
+  for (let i = 0; i < N; i++) {
+    const t = i / 120;
+    m.step(1 / 120, {
+      pitch: 0.8 * Math.sin(t * 1.7) + 0.3 * Math.sin(t * 4.1),
+      roll: 0.9 * Math.cos(t * 2.3) + 0.2 * Math.sin(t * 5.7),
+      yaw: 0.5 * Math.sin(t * 1.1) + 0.25 * Math.cos(t * 3.9),
+      throttle: 0.85, tvc: false,
+    });
+    const q = m.q;
+    const n = quatNorm(q);
+    if (!Number.isFinite(n) || n === 0) hadNaN = true;
+    maxNormDev = Math.max(maxNormDev, Math.abs(n - 1));
+    const dotq = Math.abs(q[0]*prevQ[0] + q[1]*prevQ[1] + q[2]*prevQ[2] + q[3]*prevQ[3]);
+    const ang = 2 * Math.acos(clamp(dotq, 0, 1)) * 180 / Math.PI;
+    maxJumpDeg = Math.max(maxJumpDeg, ang);
+    prevQ = q.slice();
+    const T = m.telemetry();
+    if (!finiteTelemetry(T)) allFinite = false;
+  }
+  const T = m.telemetry();
+  const ok = !hadNaN && allFinite && maxNormDev < 1e-6 && maxJumpDeg < 20 && Number.isFinite(T.alphaDeg);
+  recordResult('19-quaternion', 'پایداری Quaternion در چرخش‌های پیوسته و ترکیبی', ok,
+    { maxNormDev, maxJumpDeg, hadNaN, allFinite, finalAoA: T.alphaDeg, finalPitch: T.pitchDeg, finalRoll: T.rollDeg, finalQ: T.q },
+    `norm dev ${fmt(maxNormDev,9)}, max step jump ${fmt(maxJumpDeg,2)}°, NaN: ${hadNaN}, finite telemetry: ${allFinite}`);
+  return ok;
+}
+
 // --- Run all -----------------------------------------------------------------------
-const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15, test16, test17, test18];
+const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15, test16, test17, test18, test19];
 for (const fn of tests) {
   try { fn(); }
   catch (err) { recordResult(fn.name, 'ERROR', false, { error: String(err && err.stack || err) }, 'exception'); }

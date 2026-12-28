@@ -52,12 +52,12 @@ function table(xs, ys, x) {
 
 // --- Aerodynamic tables (body-axis alpha, degrees) ---------------------------------
 // Attached-flow + post-stall lift curve.  Odd in alpha. [EST, generic fighter]
-const A_DEG = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
+const A_DEG = [0, 5, 10, 15, 20, 25, 30, 32, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 120, 135, 150, 160, 170, 180];
 // LERX/vortex lift raises the clean peak to ~1.90 at 30 deg (Su-27/35 class,
 // tuned to public sustained turn ~22-23 deg/s and instantaneous ~28 deg/s).
-const CL_T = [0.00, 0.47, 0.92, 1.24, 1.50, 1.74, 1.90, 1.74, 1.46, 1.18, 1.00, 0.87, 0.64, 0.34, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
+const CL_T = [0.00, 0.47, 0.92, 1.24, 1.50, 1.74, 1.90, 1.55, 1.10, 0.82, 0.62, 0.48, 0.34, 0.22, 0.11, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
 // Extra separated-flow drag after stall (added to CD0 + induced + wave drag).
-const CD_POST = [0, 0, 0, 0, 0, 0.02, 0.08, 0.20, 0.42, 0.62, 0.78, 1.05, 1.30, 1.48, 1.55, 1.48, 1.30, 1.05, 0.62, 0.34, 0.18, 0.08, 0.04];
+const CD_POST = [0, 0, 0, 0, 0, 0.02, 0.08, 0.16, 0.30, 0.50, 0.68, 0.82, 1.08, 1.32, 1.50, 1.55, 1.48, 1.30, 1.05, 0.62, 0.34, 0.18, 0.08, 0.04];
 
 // --- ISA standard atmosphere (0..25 km) --------------------------------------------
 function isaAt(alt) {
@@ -124,13 +124,14 @@ export const CONST = {
   Cm_post: -0.01,
   Cm0: 0.020,            // small positive zero-alpha moment (trim near ~2.5 deg)
   Cm_de: 1.30,
-  Cm_q: -45,
+  Cm_q: -32,
+  Cm_qDeep: -12,
   Cl_da: 0.36,           // aileron roll authority: tuned to Su-27/35 manual max roll rate ~180°/s at ~700 km/h clean
   Cl_p: -1.0,
   Cl_beta: -0.09,
   Cl_r: 0.02,
   Cn_dr: 0.090,
-  Cn_r: -0.9,
+  Cn_r: -1.8,
   Cn_beta: 0.32,
   Cn_p: -0.03,
   Cy_beta: -0.35,
@@ -233,6 +234,7 @@ export class FlightModel {
 
     // --- Lift / drag / side-force coefficients ---
     const sgn = alpha >= 0 ? 1 : -1;
+    const CmqEff = C.Cm_q + ((C.Cm_qDeep !== undefined ? C.Cm_qDeep : C.Cm_q) - C.Cm_q) * clamp((alphaDeg - 30) / 25, 0, 1);
     const CLtab = sgn * table(A_DEG, CL_T, alphaDeg);
     const CDpost = table(A_DEG, CD_POST, alphaDeg);
     const machCl = 1 - 0.12 * smoothstep(0.75, 1.25, mach);
@@ -292,7 +294,7 @@ export class FlightModel {
       const dR = qSb * C.Cl_da * eff * C.deltaMax;
       const dY = qSb * C.Cn_dr * eff * C.deltaMax;
       if (dP > 10) {
-        const base = qSc * (CmBase + C.Cm_q * dampEff * qh * qScale);
+        const base = qSc * (CmBase + CmqEff * dampEff * qh * qScale);
         pitch = clamp((C.Iyy * this.mass / C.massRef * K * ((rt.pitch || 0) - qh) - base) / dP, -1, 1);
       } else pitch = 0;
       if (dR > 10) {
@@ -336,7 +338,7 @@ export class FlightModel {
     const CmBase = C.Cm0 + (alphaDeg <= C.alphaStallDeg
       ? C.Cm_alpha * alpha
       : sgn * (C.Cm_alpha * C.alphaStallDeg * Math.PI / 180 + C.Cm_post * (Math.abs(alpha) - C.alphaStallDeg * Math.PI / 180)));
-    const Cm = CmBase + C.Cm_de * pitch * eff * C.deltaMax + C.Cm_q * dampEff * qh * qScale;
+    const Cm = CmBase + C.Cm_de * pitch * eff * C.deltaMax + CmqEff * dampEff * qh * qScale;
     const Cl = C.Cl_beta * beta + C.Cl_da * roll * eff * C.deltaMax + C.Cl_p * dampEff * (1 - 0.35 * spinOver) * ph * yScale + C.Cl_r * dampEff * rh * yScale;
     const Cn = C.Cn_beta * beta * finBlank + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * (1 - 0.55 * spinOver) * finBlank * rh * yScale + C.Cn_p * dampEff * ph * yScale;
     const tauDesired = [qSb * Cl, qSc * Cm, qSb * Cn];

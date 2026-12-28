@@ -134,7 +134,6 @@
   <div class="row">
     <button id="modeBtn">حالت: هدایت</button>
     <button id="tvcBtn">TVC: خاموش</button>
-    <button id="cobraBtn">کبرا خودکار</button>
     <button id="resetBtn">ریست</button>
   </div>
 </div>
@@ -661,7 +660,6 @@ function refreshMode() {
 modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
-  if (cobraActive) endCobra();
   model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
   centerStick();
   setThrottleUI(1.0);
@@ -705,33 +703,6 @@ const STEER = {
   instructor: { kTurn: 2.8, nMax: 12.0, alphaMax: 30 * DEG, rollMax: 3.3, pitchMax: 0.55, kRoll: 4.4, kRollRate: 2.5, kPitch: 2.6, yawMax: 0.45, kDamp: 0.5 },
 };
 
-// --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
-let cobraActive = false;
-let cobraPhase = 'pull';
-let cobraPhaseT = 0;
-let cobraPeak = 0;
-const cobraPrev = { mode: 'instructor', tvc: false, throttle: 0.7 };
-function setThrottleUI(v) {
-  input.throttle = v; thrSlider.value = Math.round(v * 100); thrLabel.textContent = String(Math.round(v * 100));
-}
-function endCobra() {
-  cobraActive = false;
-  input.mode = cobraPrev.mode;
-  input.tvc = cobraPrev.tvc;
-  setThrottleUI(cobraPrev.throttle);
-  aim.init = false;            // fly straight ahead again after the manoeuvre
-  refreshTvcBtn(); refreshMode();
-}
-function startCobra() {
-  if (cobraActive) { endCobra(); return; }
-  cobraPrev.mode = input.mode; cobraPrev.tvc = input.tvc; cobraPrev.throttle = input.throttle;
-  input.mode = 'sim'; // direct surfaces + TVC, no AoA limiter
-  input.tvc = true;
-  refreshTvcBtn(); refreshMode();
-  setThrottleUI(1);
-  cobraActive = true; cobraPhase = 'pull'; cobraPhaseT = performance.now() / 1000; cobraPeak = 0;
-}
-document.getElementById('cobraBtn').onclick = startCobra;
 
 // Keyboard / dpad deflection in [-1, 1]: x = right, y = up.  It rotates the aim
 // direction (rotateAim) instead of acting like a stick.
@@ -751,38 +722,14 @@ function keySteer() {
   return { sx, sy };
 }
 
-function stickState() {
-  if (cobraActive) {
-    const now = performance.now() / 1000;
-    const T = model.telemetry();
-    if (T.alphaDeg > cobraPeak) cobraPeak = T.alphaDeg;
-    const pt = now - cobraPhaseT;
-    let sy = 0;
-    if (cobraPhase === 'pull') {
-      sy = 1; // full aft stick, TVC on, afterburner on
-      if (T.alphaDeg >= 105 || pt > 6.5) {
-        cobraPhase = 'hold'; cobraPhaseT = now;
-        input.tvc = false; refreshTvcBtn(); setThrottleUI(0.85);
-      }
-    } else if (cobraPhase === 'hold') {
-      sy = 0; // release: nose stays up by inertia / post-stall flow
-      if (pt > 1.0) { cobraPhase = 'recover'; cobraPhaseT = now; setThrottleUI(1); }
-    } else {
-      sy = -0.42; // nose-down recovery with power to regain energy
-      if ((T.alphaDeg < 20 && T.pitchDeg < 15) || pt > 4.5) { endCobra(); sy = 0; }
-    }
-    return { sx: 0, sy: clamp(sy, -1, 1) };
-  }
-  return { sx: 0, sy: 0 };
-}
-
 function readInputs(s, targetPhys) {
   const base = { throttle: input.throttle, tvc: input.tvc };
   let yaw = 0;
   if (keys['q'] || keys['Q']) yaw -= 1;
   if (keys['e'] || keys['E']) yaw += 1;
-  if (cobraActive) {
-    // Auto Cobra needs direct surface commands: full aft stick with TVC and AB.
+  if (input.mode === 'sim') {
+    // Direct surface control in free-maneuver mode: holding pitch up pulls the
+    // nose up with real torque, so a Cobra is flown manually with normal pitch.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
   // targetPhys is the circle: the NOSE must sit on it.  Bank-to-turn drives the
@@ -1018,20 +965,20 @@ function frame(now) {
   let dt = rawDt;
   lastT = now;
   if (dt > 0.1) dt = 0.1;
-  const s = cobraActive ? stickState() : keySteer();
+  const s = keySteer();
   steer.sx = s.sx; steer.sy = s.sy;
   updatePlaneTransform();
   updateCamera(dt);
   // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
   if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
-  if (!cobraActive && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
+  if (input.mode !== 'sim' && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
   // Once the nose has reached the aim direction, lock the aim to the nose
   // direction so the target circle stays under the red ring and the fighter holds
   // the nose there.  Do NOT do this while the finger/mouse drags or just after: a
   // slow drag comes in small steps, and an earlier lock snapped every step back,
   // so dragging appeared to do nothing.
   const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
-  if (!cobraActive && !dragging && !(s.sx || s.sy)) {
+  if (input.mode !== 'sim' && !dragging && !(s.sx || s.sy)) {
     const f = qrot(model.q, [1, 0, 0]);
     const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
     if (dp > Math.cos(2 * DEG)) aim.p = f;
@@ -1077,7 +1024,7 @@ requestAnimationFrame(frame);
 
 // For quick checks from the browser console
 window.__sim3d = {
-  model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, keySteer, stickState, readInputs,
+  model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, keySteer, readInputs,
   stick, nose, centerStick, aim, aimFromPixel, rotateAim, projectDir, toThree, toPhysics,
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
   NOZ, noz, flames,
