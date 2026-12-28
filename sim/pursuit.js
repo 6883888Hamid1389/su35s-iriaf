@@ -32,15 +32,26 @@ export function alphaForCL(cl) {
 
 // st: { vel (world m/s), q, omega, alpha (rad), mass (kg), qbar (Pa), rho }
 // target: desired flight-path direction (world unit vector)
-// cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn, nose }
+// cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn, nose,
+//        capture (deg, default 8), captureV (deg, default 4), captureOn (deg, default 2) }
 // cfg.nose = true: target is the direction the NOSE must point (red ring on the
-// screen circle).  In level flight the nose sits above the flight path by the 1 G
-// trim alpha, so the flight-path target is lowered by that trim alpha about the body
-// right axis.  This offset fades out with bank (full below 8 deg bank, zero above
-// 25 deg): while banked the turn stays a pure flight-path pursuit, so the fast pull
-// does not feed alpha back into the target and cannot oscillate.  Near level flight
-// a small lift demand pointing below the wings is flown by pushing (negative alpha)
-// instead of rolling inverted.  Without cfg.nose, target is a flight-path direction.
+// screen circle).  Far from the target, bank-to-turn steers the flight path: in
+// level flight the nose sits above the flight path by the 1 G trim alpha, so the
+// flight-path target is lowered by that trim alpha about the body right axis.  This
+// offset fades out with bank (full below 8 deg bank, zero above 25 deg): while
+// banked the turn stays a pure flight-path pursuit, so the fast pull does not feed
+// alpha back into the target and cannot oscillate.  Near level flight a small lift
+// demand pointing below the wings is flown by pushing (negative alpha) instead of
+// rolling inverted.
+// Capture: when the nose is within `captureOn` degrees of the target (aim locked
+// or nose already on the circle), OR the nose is within `capture` degrees AND the
+// flight path within `captureV` degrees, bank-to-turn ends.  The controller rolls
+// the wings level and points the nose straight at the target with damped pitch/yaw
+// body rates; the flight path then follows the nose as alpha unwinds.  This holds
+// the nose on the circle with zero bank and no roll after the aim lock (and avoids
+// the bank/push limit cycle of the pure bank-to-turn at low speed).  The flight-path
+// gate keeps a normal turn a real banked turn until the turn is nearly finished.
+// Without cfg.nose, target is a flight-path direction.
 export function pursuitRates(st, target, cfg) {
   const v = st.vel;
   const V = vlen(v);
@@ -61,6 +72,28 @@ export function pursuitRates(st, target, cfg) {
     }
   }
   const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
+  if (cfg.nose) {
+    // Final capture: nose and flight path are both close to the target.  Level the
+    // wings and aim the nose directly instead of bank-to-turn (see header comment).
+    const t = vnorm(target);
+    const eN = Math.acos(clamp(dot(f, t), -1, 1));
+    const eV = Math.acos(clamp(dot(vnorm(v), t), -1, 1));
+    const onNose = eN < (cfg.captureOn ?? 2) * DEG;
+    const nearBoth = eN < (cfg.capture || 8) * DEG && eV < (cfg.captureV ?? 4) * DEG;
+    if (onNose || nearBoth) {
+      const eb = qrotInv(q, cross(f, t));            // small rotation from nose to target, body axes
+      const p = st.omega || [0, 0, 0];                // body rates (physics omega is body-frame)
+      const bankC = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
+      const lvl = clamp(-cfg.kRoll * bankC - (cfg.kRollRate || 0) * p[0], -cfg.rollMax, cfg.rollMax);
+      const aimK = 2 * cfg.kPitch;
+      const yawLim = cfg.yawMax || 0.35;
+      return {
+        roll: lvl,
+        pitch: clamp(aimK * eb[1] - 0.5 * p[1], -cfg.pitchMax, cfg.pitchMax),
+        yaw: clamp(yawCmd + aimK * eb[2] - 0.5 * p[2], -yawLim, yawLim),
+      };
+    }
+  }
 
   if (!(V > 25)) {
     // Too slow for aerodynamic turning: point the nose toward the target.

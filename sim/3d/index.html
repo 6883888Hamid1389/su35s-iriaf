@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power3';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power3';
-import { pursuitRates } from '../pursuit.js?v=power3';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power4';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power4';
+import { pursuitRates } from '../pursuit.js?v=power4';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -785,7 +785,8 @@ function readInputs(s, targetPhys) {
   // targetPhys is the circle: the NOSE must sit on it.  Bank-to-turn drives the
   // flight path toward the circle; near level flight the flight-path target is
   // lowered by the 1 G trim alpha (faded out while banked) so the nose lands on
-  // the circle instead of sitting alpha degrees above it.
+  // the circle instead of sitting alpha degrees above it.  Near the circle (or
+  // after the aim lock) pursuitRates captures: wings level, nose aimed directly.
   const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.instructor);
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: (model.tbl && model.tbl.alpha) || 0,
