@@ -34,9 +34,13 @@ export function alphaForCL(cl) {
 // target: desired flight-path direction (world unit vector)
 // cfg: { kTurn, nMax, alphaMax (rad), rollMax, pitchMax, yawMax, kRoll, kPitch, yawIn, nose }
 // cfg.nose = true: target is the direction the NOSE must point (red ring on the
-// screen circle).  The flight path sits below the nose by alpha in the aircraft's
-// symmetry plane, so the flight path is steered toward target rotated back by alpha
-// around the body right axis.  Without it, target is a flight-path direction.
+// screen circle).  In level flight the nose sits above the flight path by the 1 G
+// trim alpha, so the flight-path target is lowered by that trim alpha about the body
+// right axis.  This offset fades out with bank (full below 8 deg bank, zero above
+// 25 deg): while banked the turn stays a pure flight-path pursuit, so the fast pull
+// does not feed alpha back into the target and cannot oscillate.  Near level flight
+// a small lift demand pointing below the wings is flown by pushing (negative alpha)
+// instead of rolling inverted.  Without cfg.nose, target is a flight-path direction.
 export function pursuitRates(st, target, cfg) {
   const v = st.vel;
   const V = vlen(v);
@@ -45,9 +49,16 @@ export function pursuitRates(st, target, cfg) {
   const ub = qrot(q, [0, 0, -1]);
   let d = vnorm(target);
   if (cfg.nose && V > 25) {
-    // Flight-path target = nose target rotated DOWN by alpha about the body right
-    // axis (the aircraft's symmetry plane), where the flight path sits below the nose.
-    d = vnorm(rotAxis(d, qrot(q, [0, 1, 0]), -(st.alpha || 0)));
+    const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
+    const k = clamp((25 * DEG - Math.abs(bank)) / (17 * DEG), 0, 1);
+    if (k > 0) {
+      // 1 G trim alpha: the steady offset between velocity and nose.  Using the
+      // trim value (not the current pull alpha) keeps the offset small and static,
+      // so a hard low-speed pull cannot feed alpha back into the target.
+      const qb = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
+      const a1G = alphaForCL((st.mass * CONST.g) / Math.max(qb * CONST.S, 1));
+      d = vnorm(rotAxis(d, qrot(q, [0, 1, 0]), -k * a1G));
+    }
   }
   const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
 
@@ -65,7 +76,7 @@ export function pursuitRates(st, target, cfg) {
   const proj = dot(d, vh);
   let ev = [d[0] - vh[0] * proj, d[1] - vh[1] * proj, d[2] - vh[2] * proj];
   let evM = vlen(ev);
-  if (evM < 0.02) {
+  if (evM < (cfg.dead !== undefined ? cfg.dead : (cfg.nose ? 0.016 : 0.02))) {
     // Target is (nearly) along the flight path: fly straight, no turn.
     // Small drags must still steer, so this deadband is only ~1 degree.
     if (proj > 0.5) {
@@ -132,8 +143,25 @@ export function pursuitRates(st, target, cfg) {
   const aMax = cfg.nMax * CONST.g;
   if (aMag > aMax) { const k = aMax / aMag; aLift[0] *= k; aLift[1] *= k; aLift[2] *= k; aMag = aMax; }
 
+  // Required lift coefficient -> alpha command.
+  const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
+
   // Roll so body-up (lift direction) points along the desired lift vector.
-  let lhat = aMag > 0.2 ? [aLift[0] / aMag, aLift[1] / aMag, aLift[2] / aMag] : [0, 0, -1];
+  let lhat, pushSign = 1;
+  if (cfg.nose && aMag < 0.1 * CONST.g) {
+    // Nearly zero load needed (push release): keep the wings as they are; the
+    // direction of a near-zero lift vector is meaningless and would chatter the roll.
+    lhat = ub.slice();
+  } else {
+    lhat = aMag > 0.2 ? [aLift[0] / aMag, aLift[1] / aMag, aLift[2] / aMag] : [0, 0, -1];
+    // A small lift demand pointing clearly below the wings is flown by pushing
+    // with negative alpha while the wings stay level, instead of rolling inverted
+    // to pull toward it.
+    if (cfg.nose && dot(lhat, ub) < -0.35 && CLreq < 0.6) {
+      pushSign = -1;
+      lhat = [-lhat[0], -lhat[1], -lhat[2]];
+    }
+  }
   let lProj = [lhat[0] - f[0] * dot(lhat, f), lhat[1] - f[1] * dot(lhat, f), lhat[2] - f[2] * dot(lhat, f)];
   if (vlen(lProj) < 1e-3) {
     // Target lift vector is along the nose: use the velocity-perpendicular part.
@@ -147,9 +175,7 @@ export function pursuitRates(st, target, cfg) {
   const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
   const pCmd = clamp(cfg.kRoll * rollErr - (cfg.kRollRate || 0) * omB[0] - 0.5 * bankExcess, -cfg.rollMax, cfg.rollMax);
 
-  // Required lift coefficient -> alpha command.
-  const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
-  const alphaCmd = clamp(alphaForCL(CLreq), -8 * DEG, cfg.alphaMax);
+  const alphaCmd = clamp(pushSign * alphaForCL(CLreq), -8 * DEG, cfg.alphaMax);
 
   // Pitch-rate feed-forward: rotate the body with the flight path at the lift the
   // aircraft actually has now.  This removes the turn-rate droop of a pure

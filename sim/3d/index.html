@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power2';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power2';
-import { pursuitRates } from '../pursuit.js?v=power2';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power3';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power3';
+import { pursuitRates } from '../pursuit.js?v=power3';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -782,10 +782,11 @@ function readInputs(s, targetPhys) {
     // Auto Cobra needs direct surface commands: full aft stick with TVC and AB.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
-  // targetPhys is the flight-path direction: the fighter turns its flight path
-  // (and with it the nose) onto the circle.  Using the flight path avoids the
-  // bank-dependent alpha compensation that made the hard turn oscillate.
-  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: false }, STEER[input.mode] || STEER.instructor);
+  // targetPhys is the circle: the NOSE must sit on it.  Bank-to-turn drives the
+  // flight path toward the circle; near level flight the flight-path target is
+  // lowered by the 1 G trim alpha (faded out while banked) so the nose lands on
+  // the circle instead of sitting alpha degrees above it.
+  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.instructor);
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: (model.tbl && model.tbl.alpha) || 0,
     mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
@@ -950,9 +951,9 @@ function placeCamera() {
 // --- Screen markers: circle = aim target, red ring = where the NOSE points --------
 // Both are world directions projected on the screen.  The circle marks aim.p (the
 // direction picked by the last circle drag); the red ring marks the nose (vFwd).
-// The fighter turns its flight path onto aim.p; when the flight path is on it the
-// two markers meet and the ring hides.  No attitude limit: projectDir clamps to the
-// screen edge when a direction points behind the camera.
+// The fighter puts its NOSE onto aim.p; when the nose is on it the two markers
+// meet and the ring hides.  No attitude limit: projectDir clamps to the screen
+// edge when a direction points behind the camera.
 const noseEl = document.getElementById('nosering');
 const stickEl = document.getElementById('stick');
 const nose = { x: 0, y: 0, visible: false };
@@ -1020,22 +1021,16 @@ function frame(now) {
   // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
   if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
   if (!cobraActive && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
-  // Once the nose has reached the aim direction, lock the aim to the current
-  // velocity so the fighter flies straight and the target circle disappears.
-  // Do NOT do this while the finger/mouse drags or just after: a slow drag comes
-  // in small steps, and an earlier 5-degree lock snapped every step back to the
-  // flight path, so dragging appeared to do nothing.
+  // Once the nose has reached the aim direction, lock the aim to the nose
+  // direction so the target circle stays under the red ring and the fighter holds
+  // the nose there.  Do NOT do this while the finger/mouse drags or just after: a
+  // slow drag comes in small steps, and an earlier lock snapped every step back,
+  // so dragging appeared to do nothing.
   const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
   if (!cobraActive && !dragging && !(s.sx || s.sy)) {
-    // Lock to the flight-path direction once the fighter has reached the aim
-    // point, then level the wings and fly straight (the circle hides behind the
-    // nose ring).
-    const Vv = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
-    if (Vv > 25) {
-      const ve = [model.vel[0] / Vv, model.vel[1] / Vv, model.vel[2] / Vv];
-      const dp = aim.p[0] * ve[0] + aim.p[1] * ve[1] + aim.p[2] * ve[2];
-      if (dp > Math.cos(2 * DEG)) aim.p = ve;
-    }
+    const f = qrot(model.q, [1, 0, 0]);
+    const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
+    if (dp > Math.cos(2 * DEG)) aim.p = f;
   }
   const inp = readInputs(s, aim.p);
   acc += dt;
