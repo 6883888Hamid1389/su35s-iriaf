@@ -44,7 +44,15 @@ export function pursuitRates(st, target, cfg) {
   const f = qrot(q, [1, 0, 0]);
   const ub = qrot(q, [0, 0, -1]);
   let d = vnorm(target);
-  if (cfg.nose && V > 25) d = vnorm(rotAxis(d, qrot(q, [0, 1, 0]), -(st.alpha || 0)));
+  if (cfg.nose && V > 25) {
+    // Flight-path target = nose target rotated DOWN by alpha in the plane that
+    // contains the target and the body-up (lift) axis.  Rotating about the body
+    // right axis here yawed the target sideways when banked, so a banked turn
+    // overshot its heading.
+    const ax = cross(d, ub);
+    const axl = vlen(ax);
+    d = vnorm(rotAxis(d, axl > 1e-4 ? [ax[0] / axl, ax[1] / axl, ax[2] / axl] : qrot(q, [0, 1, 0]), -(st.alpha || 0)));
+  }
   const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
 
   if (!(V > 25)) {
@@ -61,10 +69,9 @@ export function pursuitRates(st, target, cfg) {
   const proj = dot(d, vh);
   let ev = [d[0] - vh[0] * proj, d[1] - vh[1] * proj, d[2] - vh[2] * proj];
   let evM = vlen(ev);
-  if (evM < 0.15) {
-    // Target is (roughly) along the flight path: fly straight, no turn.
-    // Only a large off-target heading triggers a turn; this keeps the fighter
-    // stable and prevents roll overshoot.
+  if (evM < 0.02) {
+    // Target is (nearly) along the flight path: fly straight, no turn.
+    // Small drags must still steer, so this deadband is only ~1 degree.
     if (proj > 0.5) {
       // Level the wings while holding the (now aligned) heading.
       const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
@@ -113,8 +120,11 @@ export function pursuitRates(st, target, cfg) {
     // remaining rate error (damping).  The lateral acceleration IS the turn rate
     // (omega = a / V), so the damping adds to the desired rate; it must never be
     // subtracted from it, or the turn sags and never settles.
-    const wDes = clamp(cfg.kTurn * ang, 0, rateMax);
-    const rateCmd = clamp(wDes + cfg.kDamp * (wDes - omegaE), -rateMax, rateMax);
+    // Rate command = turn-rate gain on the angle error, minus damping of the
+    // flight-path turn rate that is already happening.  (The old form added
+    // kDamp * wDes at zero rate, which doubled the initial command and made
+    // the bank-to-turn overshoot into a full roll.)
+    const rateCmd = clamp(cfg.kTurn * ang - cfg.kDamp * omegaE, -rateMax, rateMax);
     aDes = [rateCmd * V * eu[0], rateCmd * V * eu[1], rateCmd * V * eu[2]];
   }
   const aLift = [aDes[0] - (gvec[0] - vh[0] * gp), aDes[1] - (gvec[1] - vh[1] * gp), aDes[2] - (gvec[2] - vh[2] * gp)];
@@ -144,7 +154,11 @@ export function pursuitRates(st, target, cfg) {
   // Pitch-rate feed-forward: rotate the body with the flight path at the lift the
   // aircraft actually has now.  This removes the turn-rate droop of a pure
   // proportional alpha loop without over-pitching past the alpha command.
-  const qFF = clamp(omB[1], -cfg.pitchMax, cfg.pitchMax);
+  // Body-rate feed-forward is only for the continuous-turn controller (no kDamp).
+  // With a fixed aim target (kDamp set, as on the 3D page) feeding the flight-path
+  // pitch rate back made the pitch loop keep pulling after the turn was finished,
+  // which caused the bank-to-turn overshoot into a full roll.
+  const qFF = cfg.kDamp ? 0 : clamp(omB[1], -cfg.pitchMax, cfg.pitchMax);
   const qCmd = clamp(qFF + cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
 
   return { roll: pCmd, pitch: qCmd, yaw: yawCmd };

@@ -1,6 +1,6 @@
 # Su-35S Physics Test Results
 
-Generated: 2026-12-28T03:41:43.109Z
+Generated: 2026-12-28T08:43:36.990Z
 
 Passed: **18/18**
 
@@ -9,7 +9,7 @@ Passed: **18/18**
 | 01-straight | پرواز مستقیم سرعت کم و بالا (10s هر کدام) | PASS | low: 577 km/h, dAlt -4 m, AoA 3.4° / high: 1047 km/h, dAlt -1 m, AoA 1.1° |
 | 02-accel | شتاب‌گیری موتور عادی در برابر پس‌سوز (15s) | PASS | dry 813 km/h (36 kg) / AB 1007 km/h (181 kg), Mach 0.85 |
 | 03-climb | اوج‌گیری و مصرف انرژی (15s، AB) | PASS | climb: +1093 m, 1005 km/h, fuel 199 kg / level AB: 1114 km/h |
-| 04-turn | گردش افقی با سرعت‌های 150/220/300 m/s | PASS | 540 km/h: 19.2°/s, R 422 m, bank 86°, G 4.5–4.9, AoA max 28°, end 509 km/h / 792 km/h: 22.6°/s, R 394 m, bank 87°, G 6.6–8.7, AoA max 28°, end 560 km/h / 1080 km/h: 18.2°/s, R 852 m, bank 86°, G 9.0–9.2, AoA max 12°, end 974 km/h |
+| 04-turn | گردش افقی با سرعت‌های 150/220/300 m/s | PASS | 540 km/h: 19.1°/s, R 422 m, bank 86°, G 4.5–4.9, AoA max 28°, end 505 km/h / 792 km/h: 22.4°/s, R 394 m, bank 88°, G 6.5–8.6, AoA max 28°, end 556 km/h / 1080 km/h: 18.4°/s, R 833 m, bank 86°, G 9.0–9.2, AoA max 13°, end 962 km/h |
 | 05-rolls | رول ۳۶۰° و سه رول پیوسته پشت‌سرهم | PASS | roll total 2321° / 360°@2.30s, 720°@4.33s, 1080°@6.41s / alt 3096 m, TAS 990 km/h |
 | 06-loops | لوپ کامل و دو لوپ پیوسته | PASS | loop1 20.81s alt 3013m / loop2 40.91s alt 2995m / maxAoA 18.4°, maxG 8.4, minTAS 546 km/h |
 | 07-stall | ورود به واماندگی و بازیابی | PASS | peak AoA 40.1° at 2.65s / recovered to 7.2°, TAS 317 km/h, alt 3144 m |
@@ -23,6 +23,6 @@ Passed: **18/18**
 | 15-maneuvers | Immelmann و Split-S (توالی ورودی‌های فیزیکی) | PASS | Immelmann: alt 4167 m, heading 176° (dot -1.00) / Split-S: alt 3681 m, heading 179° (dot -1.00) |
 | 16-components | مدل آیرودینامیکی جزء‌به‌جزء (بال چپ/راست، بدنه، دم افقی/عمودی) | PASS | CL_L 0.638, CL_R -0.181, fus 0.114, htail -0.450, vtail CY -0.290 / sums: lift 0.470 vs CL 0.469, drag 0.041 vs CD 0.041 |
 | 17-spin | ورود به Spin، ادامه در حالت خنثی و بازیابی با کنترل خلاف جهت | PASS | spin: maxAoA 40.6°, max yaw 38.6°/s, max roll 64.8°/s, alt loss 127 m / neutral 1.5s: yaw 36.8→9.9°/s, rotation 48.1° / recovery: rudder held 0.21s (yaw -0.3°/s then centred), reverse rotation 14.3°, final AoA 0.2°, yaw rate -3.0°/s |
-| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0043 ms/step, 231934 steps/s, 0.52 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.037 ms / heap Δ -1.85 MB (VM, not Galaxy A06) |
+| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0033 ms/step, 306294 steps/s, 0.39 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.035 ms / heap Δ 2.14 MB (VM, not Galaxy A06) |
 
 Data files: `tests/data/*.csv` and charts: `tests/charts/*.svg`.

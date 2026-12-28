@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=fixfl1';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=fixfl1';
-import { pursuitRates } from '../pursuit.js?v=fixfl1';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=drag1';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=drag1';
+import { pursuitRates } from '../pursuit.js?v=drag1';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -549,7 +549,7 @@ let acc = 0, lastT = performance.now();
 // turning in a circle.  While the fighter turns, the circle slides on the screen
 // with the world direction it marks, until the red ring reaches it and hides.
 const input = {
-  touch: { active: false, id: null, x: 0, y: 0 },
+  touch: { active: false, id: null, x: 0, y: 0, lastDrag: 0 },
   dp: { up: false, down: false, left: false, right: false },
   throttle: 1.0, tvc: false, mode: 'instructor',
 };
@@ -604,6 +604,7 @@ cv.addEventListener('pointerdown', (e) => {
   // (so a single tap leaves the circle untouched).
   input.touch.active = true; input.touch.id = e.pointerId;
   input.touch.x = e.clientX; input.touch.y = e.clientY;
+  input.touch.lastDrag = performance.now();
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
 });
 cv.addEventListener('pointermove', (e) => {
@@ -617,6 +618,7 @@ cv.addEventListener('pointermove', (e) => {
   stick.x = p[0]; stick.y = p[1];
   stickEl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
   aimFromPixel(p[0], p[1]);
+  input.touch.lastDrag = performance.now();
 });
 function endTouch(e) {
   if (e && input.touch.active && e.pointerId !== undefined && e.pointerId !== input.touch.id) return;
@@ -695,9 +697,9 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 0.6, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 0.6,  pitchMax: 0.05, kRoll: 0.3, kRollRate: 0.5, kPitch: 0.1, yawMax: 0.50, kDamp: 2.5 },
-  realistic:  { kTurn: 0.5, nMax: 12.0, alphaMax: 28 * DEG, rollMax: 0.5,  pitchMax: 0.04, kRoll: 0.25, kRollRate: 0.4, kPitch: 0.08, yawMax: 0.40, kDamp: 2.2 },
-  instructor: { kTurn: 0.4, nMax: 10.0, alphaMax: 26 * DEG, rollMax: 0.4,  pitchMax: 0.03, kRoll: 0.2, kRollRate: 0.3, kPitch: 0.05, yawMax: 0.35, kDamp: 2.0 },
+  sim:        { kTurn: 0.8, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 2.2, pitchMax: 0.60, kRoll: 4.5, kRollRate: 2.5, kPitch: 2.0, yawMax: 0.50, kDamp: 0.5 },
+  realistic:  { kTurn: 0.7, nMax: 12.0, alphaMax: 28 * DEG, rollMax: 1.8, pitchMax: 0.45, kRoll: 4.0, kRollRate: 2.5, kPitch: 1.8, yawMax: 0.40, kDamp: 0.5 },
+  instructor: { kTurn: 0.6, nMax: 10.0, alphaMax: 26 * DEG, rollMax: 1.5, pitchMax: 0.35, kRoll: 3.5, kRollRate: 2.5, kPitch: 1.5, yawMax: 0.35, kDamp: 0.5 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
@@ -1019,13 +1021,17 @@ function frame(now) {
   if (!cobraActive && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
   // Once the nose has reached the aim direction, lock the aim to the current
   // velocity so the fighter flies straight and the target circle disappears.
-  if (!cobraActive && !(s.sx || s.sy)) {
-    const Vv = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
-    if (Vv > 25) {
-      const ve = [model.vel[0] / Vv, model.vel[1] / Vv, model.vel[2] / Vv];
-      const dp = aim.p[0] * ve[0] + aim.p[1] * ve[1] + aim.p[2] * ve[2];
-      if (dp > Math.cos(5 * DEG)) aim.p = ve;
-    }
+  // Do NOT do this while the finger/mouse drags or just after: a slow drag comes
+  // in small steps, and an earlier 5-degree lock snapped every step back to the
+  // flight path, so dragging appeared to do nothing.
+  const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
+  if (!cobraActive && !dragging && !(s.sx || s.sy)) {
+    // Lock to the NOSE direction (the aim target is where the nose must point),
+    // not to the velocity: with nose aim the controller lowers the target by
+    // alpha, so locking to velocity commanded a constant nose-down push.
+    const nose = qrot(model.q, [1, 0, 0]);
+    const dp = aim.p[0] * nose[0] + aim.p[1] * nose[1] + aim.p[2] * nose[2];
+    if (dp > Math.cos(2 * DEG)) aim.p = nose;
   }
   const inp = readInputs(s, aim.p);
   acc += dt;
