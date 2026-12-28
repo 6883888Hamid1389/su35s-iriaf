@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=drag1';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=drag1';
-import { pursuitRates } from '../pursuit.js?v=drag1';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power2';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power2';
+import { pursuitRates } from '../pursuit.js?v=power2';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -697,9 +697,9 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 0.8, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 2.2, pitchMax: 0.60, kRoll: 4.5, kRollRate: 2.5, kPitch: 2.0, yawMax: 0.50, kDamp: 0.5 },
-  realistic:  { kTurn: 0.7, nMax: 12.0, alphaMax: 28 * DEG, rollMax: 1.8, pitchMax: 0.45, kRoll: 4.0, kRollRate: 2.5, kPitch: 1.8, yawMax: 0.40, kDamp: 0.5 },
-  instructor: { kTurn: 0.6, nMax: 10.0, alphaMax: 26 * DEG, rollMax: 1.5, pitchMax: 0.35, kRoll: 3.5, kRollRate: 2.5, kPitch: 1.5, yawMax: 0.35, kDamp: 0.5 },
+  sim:        { kTurn: 3.4, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 3.6, pitchMax: 0.70, kRoll: 4.6, kRollRate: 2.5, kPitch: 3.0, yawMax: 0.50, kDamp: 0.5 },
+  realistic:  { kTurn: 3.0, nMax: 12.0, alphaMax: 28 * DEG, rollMax: 3.1, pitchMax: 0.60, kRoll: 4.3, kRollRate: 2.5, kPitch: 2.7, yawMax: 0.40, kDamp: 0.5 },
+  instructor: { kTurn: 2.6, nMax: 10.0, alphaMax: 26 * DEG, rollMax: 2.8, pitchMax: 0.50, kRoll: 4.0, kRollRate: 2.5, kPitch: 2.4, yawMax: 0.35, kDamp: 0.5 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
@@ -782,9 +782,10 @@ function readInputs(s, targetPhys) {
     // Auto Cobra needs direct surface commands: full aft stick with TVC and AB.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
   }
-  // cfg.nose: targetPhys is the direction the NOSE must point; the controller
-  // subtracts the AoA so the flight path and the nose both settle on it.
-  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.instructor);
+  // targetPhys is the flight-path direction: the fighter turns its flight path
+  // (and with it the nose) onto the circle.  Using the flight path avoids the
+  // bank-dependent alpha compensation that made the hard turn oscillate.
+  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: false }, STEER[input.mode] || STEER.instructor);
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: (model.tbl && model.tbl.alpha) || 0,
     mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
@@ -949,9 +950,9 @@ function placeCamera() {
 // --- Screen markers: circle = aim target, red ring = where the NOSE points --------
 // Both are world directions projected on the screen.  The circle marks aim.p (the
 // direction picked by the last circle drag); the red ring marks the nose (vFwd).
-// The fighter turns its nose to aim.p; when the nose is on it the two markers meet
-// and the ring hides.  No attitude limit: projectDir clamps to the screen edge when
-// a direction points behind the camera.
+// The fighter turns its flight path onto aim.p; when the flight path is on it the
+// two markers meet and the ring hides.  No attitude limit: projectDir clamps to the
+// screen edge when a direction points behind the camera.
 const noseEl = document.getElementById('nosering');
 const stickEl = document.getElementById('stick');
 const nose = { x: 0, y: 0, visible: false };
@@ -1026,12 +1027,15 @@ function frame(now) {
   // flight path, so dragging appeared to do nothing.
   const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
   if (!cobraActive && !dragging && !(s.sx || s.sy)) {
-    // Lock to the NOSE direction (the aim target is where the nose must point),
-    // not to the velocity: with nose aim the controller lowers the target by
-    // alpha, so locking to velocity commanded a constant nose-down push.
-    const nose = qrot(model.q, [1, 0, 0]);
-    const dp = aim.p[0] * nose[0] + aim.p[1] * nose[1] + aim.p[2] * nose[2];
-    if (dp > Math.cos(2 * DEG)) aim.p = nose;
+    // Lock to the flight-path direction once the fighter has reached the aim
+    // point, then level the wings and fly straight (the circle hides behind the
+    // nose ring).
+    const Vv = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+    if (Vv > 25) {
+      const ve = [model.vel[0] / Vv, model.vel[1] / Vv, model.vel[2] / Vv];
+      const dp = aim.p[0] * ve[0] + aim.p[1] * ve[1] + aim.p[2] * ve[2];
+      if (dp > Math.cos(2 * DEG)) aim.p = ve;
+    }
   }
   const inp = readInputs(s, aim.p);
   acc += dt;

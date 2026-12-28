@@ -45,13 +45,9 @@ export function pursuitRates(st, target, cfg) {
   const ub = qrot(q, [0, 0, -1]);
   let d = vnorm(target);
   if (cfg.nose && V > 25) {
-    // Flight-path target = nose target rotated DOWN by alpha in the plane that
-    // contains the target and the body-up (lift) axis.  Rotating about the body
-    // right axis here yawed the target sideways when banked, so a banked turn
-    // overshot its heading.
-    const ax = cross(d, ub);
-    const axl = vlen(ax);
-    d = vnorm(rotAxis(d, axl > 1e-4 ? [ax[0] / axl, ax[1] / axl, ax[2] / axl] : qrot(q, [0, 1, 0]), -(st.alpha || 0)));
+    // Flight-path target = nose target rotated DOWN by alpha about the body right
+    // axis (the aircraft's symmetry plane), where the flight path sits below the nose.
+    d = vnorm(rotAxis(d, qrot(q, [0, 1, 0]), -(st.alpha || 0)));
   }
   const yawCmd = clamp((cfg.yawIn || 0) * (cfg.yawMax || 0.35), -(cfg.yawMax || 0.35), cfg.yawMax || 0.35);
 
@@ -73,10 +69,14 @@ export function pursuitRates(st, target, cfg) {
     // Target is (nearly) along the flight path: fly straight, no turn.
     // Small drags must still steer, so this deadband is only ~1 degree.
     if (proj > 0.5) {
-      // Level the wings while holding the (now aligned) heading.
+      // Aligned: roll the wings level at the full roll command and unload to ~1 G
+      // so the remaining bank does not keep turning the flight path past the aim.
       const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
-      const lvl = clamp(-1.5 * bank, -0.8, 0.8);
-      return { roll: lvl, pitch: 0, yaw: yawCmd };
+      const lvl = clamp(-cfg.kRoll * bank, -cfg.rollMax, cfg.rollMax);
+      const qb = st.qbar > 1 ? st.qbar : 0.5 * 1.225 * V * V;
+      const cl1 = (st.mass * CONST.g) / Math.max(qb * CONST.S, 1);
+      const pitch = clamp(cfg.kPitch * (alphaForCL(cl1) - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
+      return { roll: lvl, pitch, yaw: yawCmd };
     }
     let alt = [0, 0, -1];
     ev = [alt[0] - vh[0] * dot(alt, vh), alt[1] - vh[1] * dot(alt, vh), alt[2] - vh[2] * dot(alt, vh)];
