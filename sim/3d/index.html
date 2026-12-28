@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power4';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power4';
-import { pursuitRates } from '../pursuit.js?v=power4';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power5';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power5';
+import { pursuitRates } from '../pursuit.js?v=power5';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -687,9 +687,12 @@ const DEG = Math.PI / 180;
 // fighter may maneuver (load/AoA/roll limits); no attitude limit is applied, so
 // rotations stay unlimited. The fighter rolls its lift vector toward the circle
 // direction and pulls as needed.
-// Public Su-27/Su-35 figures used here: +9G limit, sustained turn ~21–23°/s
-// (DCS Su-27 ~21°/s at ~880 km/h, Flanker manual 22.5°/s sustained, 28.5°/s
-// instantaneous), max roll rate ~180°/s at ~700 km/h clean (Su-27 manual).
+// Tuned to match the War Thunder Su-35S flight model (forum tests, 10 min fuel):
+// sustained turn ~23.8°/s at ~700 km/h and ~21.5°/s at low speed; wiki G limit
+// about -4/+12 G and max G-load 13.7 G at normal takeoff weight.  Real Su-27/35
+// figures: sustained ~22–23°/s, instantaneous ~28.5°/s, roll ~180°/s at ~700 km/h.
+// Mode limits: all modes allow 30° AoA; G caps instructor 12 / realistic 13.7 /
+// sim 15 G; roll rate 3.3–3.8 rad/s (190–218°/s); pitch rate 0.55–0.70 rad/s.
 // kTurn is the pursuit gain: it must be high enough that a circle at the screen
 // edge commands (and the fighter reaches) its full load factor at corner speed.
 // The camera follows the flight path, so the aim angle left over for the turn is
@@ -697,9 +700,9 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 3.4, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 3.6, pitchMax: 0.70, kRoll: 4.6, kRollRate: 2.5, kPitch: 3.0, yawMax: 0.50, kDamp: 0.5 },
-  realistic:  { kTurn: 3.0, nMax: 12.0, alphaMax: 28 * DEG, rollMax: 3.1, pitchMax: 0.60, kRoll: 4.3, kRollRate: 2.5, kPitch: 2.7, yawMax: 0.40, kDamp: 0.5 },
-  instructor: { kTurn: 2.6, nMax: 10.0, alphaMax: 26 * DEG, rollMax: 2.8, pitchMax: 0.50, kRoll: 4.0, kRollRate: 2.5, kPitch: 2.4, yawMax: 0.35, kDamp: 0.5 },
+  sim:        { kTurn: 3.3, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 3.8, pitchMax: 0.70, kRoll: 4.8, kRollRate: 2.5, kPitch: 3.0, yawMax: 0.55, kDamp: 0.5 },
+  realistic:  { kTurn: 3.0, nMax: 13.7, alphaMax: 30 * DEG, rollMax: 3.5, pitchMax: 0.60, kRoll: 4.6, kRollRate: 2.5, kPitch: 2.8, yawMax: 0.50, kDamp: 0.5 },
+  instructor: { kTurn: 2.8, nMax: 12.0, alphaMax: 30 * DEG, rollMax: 3.3, pitchMax: 0.55, kRoll: 4.4, kRollRate: 2.5, kPitch: 2.6, yawMax: 0.45, kDamp: 0.5 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
