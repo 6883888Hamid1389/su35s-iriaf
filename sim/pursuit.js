@@ -133,8 +133,10 @@ export function pursuitRates(st, target, cfg) {
   lProj = vnorm(lProj);
   const rollErr = Math.atan2(dot(cross(ub, lProj), f), dot(ub, lProj));
   const rollErrC = clamp(rollErr, -0.5, 0.5);
+  const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
+  const bankExcess = bank - clamp(bank, -0.5, 0.5);
   const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
-  const pCmd = clamp(cfg.kRoll * rollErrC - (cfg.kRollRate || 0) * omB[0], -cfg.rollMax, cfg.rollMax);
+  const pCmd = clamp(cfg.kRoll * rollErrC - (cfg.kRollRate || 0) * omB[0] - 2.0 * bankExcess, -cfg.rollMax, cfg.rollMax);
 
   // Required lift coefficient -> alpha command.
   const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
