@@ -693,9 +693,9 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 2.0, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 1.6,  pitchMax: 0.70, kRoll: 1.2, kRollRate: 2.5, kPitch: 3.4, yawMax: 0.50, kDamp: 1.5 },
-  realistic:  { kTurn: 2.0, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 1.4,  pitchMax: 0.60, kRoll: 1.0, kRollRate: 2.2, kPitch: 3.0, yawMax: 0.40, kDamp: 1.2 },
-  instructor: { kTurn: 1.6, nMax: 8.5,  alphaMax: 26 * DEG, rollMax: 1.2,  pitchMax: 0.50, kRoll: 0.9, kRollRate: 2.0, kPitch: 2.6, yawMax: 0.35, kDamp: 1.0 },
+  sim:        { kTurn: 0.8, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 0.8,  pitchMax: 0.40, kRoll: 0.5, kRollRate: 3.0, kPitch: 2.0, yawMax: 0.50, kDamp: 2.0 },
+  realistic:  { kTurn: 0.8, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 0.7,  pitchMax: 0.35, kRoll: 0.4, kRollRate: 2.8, kPitch: 1.8, yawMax: 0.40, kDamp: 1.8 },
+  instructor: { kTurn: 0.6, nMax: 8.5,  alphaMax: 26 * DEG, rollMax: 0.6,  pitchMax: 0.30, kRoll: 0.35, kRollRate: 2.5, kPitch: 1.5, yawMax: 0.35, kDamp: 1.5 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
