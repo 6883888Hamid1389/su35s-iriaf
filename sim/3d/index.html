@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=13ab109';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=13ab109';
-import { pursuitRates } from '../pursuit.js?v=13ab109';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=46c8c11';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=46c8c11';
+import { pursuitRates } from '../pursuit.js?v=46c8c11';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -693,9 +693,9 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 0.8, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 0.8,  pitchMax: 0.40, kRoll: 0.5, kRollRate: 3.0, kPitch: 2.0, yawMax: 0.50, kDamp: 2.0 },
-  realistic:  { kTurn: 0.8, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 0.7,  pitchMax: 0.35, kRoll: 0.4, kRollRate: 2.8, kPitch: 1.8, yawMax: 0.40, kDamp: 1.8 },
-  instructor: { kTurn: 0.6, nMax: 8.5,  alphaMax: 26 * DEG, rollMax: 0.6,  pitchMax: 0.30, kRoll: 0.35, kRollRate: 2.5, kPitch: 1.5, yawMax: 0.35, kDamp: 1.5 },
+  sim:        { kTurn: 0.3, nMax: 11.0, alphaMax: 30 * DEG, rollMax: 0.4,  pitchMax: 0.30, kRoll: 0.2, kRollRate: 3.5, kPitch: 1.5, yawMax: 0.50, kDamp: 2.5 },
+  realistic:  { kTurn: 0.3, nMax: 9.0,  alphaMax: 28 * DEG, rollMax: 0.35, pitchMax: 0.25, kRoll: 0.18, kRollRate: 3.2, kPitch: 1.3, yawMax: 0.40, kDamp: 2.2 },
+  instructor: { kTurn: 0.25, nMax: 8.5,  alphaMax: 26 * DEG, rollMax: 0.3,  pitchMax: 0.20, kRoll: 0.15, kRollRate: 3.0, kPitch: 1.0, yawMax: 0.35, kDamp: 2.0 },
 };
 
 // --- Auto Cobra: physics-driven state machine (pulls until AoA target, holds, recovers) ---
