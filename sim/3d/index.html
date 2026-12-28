@@ -1015,6 +1015,16 @@ function frame(now) {
   // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
   if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
   if (!cobraActive && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
+  // Once the nose has reached the aim direction, lock the aim to the current
+  // velocity so the fighter flies straight and the target circle disappears.
+  if (!cobraActive && !(s.sx || s.sy)) {
+    const Vv = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+    if (Vv > 25) {
+      const ve = [model.vel[0] / Vv, model.vel[1] / Vv, model.vel[2] / Vv];
+      const dp = aim.p[0] * ve[0] + aim.p[1] * ve[1] + aim.p[2] * ve[2];
+      if (dp > Math.cos(5 * DEG)) aim.p = ve;
+    }
+  }
   const inp = readInputs(s, aim.p);
   acc += dt;
   let steps = 0;
