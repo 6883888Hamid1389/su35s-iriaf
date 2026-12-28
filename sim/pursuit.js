@@ -68,7 +68,7 @@ export function pursuitRates(st, target, cfg) {
     if (proj > 0.5) {
       // Level the wings while holding the (now aligned) heading.
       const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
-      const lvl = clamp(-1.5 * bank, -0.8, 0.8);
+      const lvl = clamp(1.5 * bank, -0.8, 0.8);
       return { roll: lvl, pitch: 0, yaw: yawCmd };
     }
     let alt = [0, 0, -1];
