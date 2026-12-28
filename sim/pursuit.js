@@ -61,7 +61,7 @@ export function pursuitRates(st, target, cfg) {
   const proj = dot(d, vh);
   let ev = [d[0] - vh[0] * proj, d[1] - vh[1] * proj, d[2] - vh[2] * proj];
   let evM = vlen(ev);
-  if (evM < 0.85) {
+  if (evM < 0.15) {
     // Target is (roughly) along the flight path: fly straight, no turn.
     // Only a large off-target heading triggers a turn; this keeps the fighter
     // stable and prevents roll overshoot.
