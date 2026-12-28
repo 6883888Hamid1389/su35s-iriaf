@@ -1,6 +1,6 @@
 # Su-35S Physics Test Results
 
-Generated: 2026-12-27T21:23:39.163Z
+Generated: 2026-12-28T03:41:43.109Z
 
 Passed: **18/18**
 
@@ -23,6 +23,6 @@ Passed: **18/18**
 | 15-maneuvers | Immelmann و Split-S (توالی ورودی‌های فیزیکی) | PASS | Immelmann: alt 4167 m, heading 176° (dot -1.00) / Split-S: alt 3681 m, heading 179° (dot -1.00) |
 | 16-components | مدل آیرودینامیکی جزء‌به‌جزء (بال چپ/راست، بدنه، دم افقی/عمودی) | PASS | CL_L 0.638, CL_R -0.181, fus 0.114, htail -0.450, vtail CY -0.290 / sums: lift 0.470 vs CL 0.469, drag 0.041 vs CD 0.041 |
 | 17-spin | ورود به Spin، ادامه در حالت خنثی و بازیابی با کنترل خلاف جهت | PASS | spin: maxAoA 40.6°, max yaw 38.6°/s, max roll 64.8°/s, alt loss 127 m / neutral 1.5s: yaw 36.8→9.9°/s, rotation 48.1° / recovery: rudder held 0.21s (yaw -0.3°/s then centred), reverse rotation 14.3°, final AoA 0.2°, yaw rate -3.0°/s |
-| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0032 ms/step, 316098 steps/s, 0.38 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.033 ms / heap Δ -1.83 MB (VM, not Galaxy A06) |
+| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0043 ms/step, 231934 steps/s, 0.52 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.037 ms / heap Δ -1.85 MB (VM, not Galaxy A06) |
 
 Data files: `tests/data/*.csv` and charts: `tests/charts/*.svg`.

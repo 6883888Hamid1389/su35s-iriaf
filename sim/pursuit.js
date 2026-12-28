@@ -62,7 +62,11 @@ export function pursuitRates(st, target, cfg) {
   let ev = [d[0] - vh[0] * proj, d[1] - vh[1] * proj, d[2] - vh[2] * proj];
   let evM = vlen(ev);
   if (evM < 1e-4) {
-    // Target straight ahead or straight behind: pick a perpendicular pull direction.
+    // Target is (almost) exactly along the flight path: fly straight, no turn.
+    // Only a target behind us needs the perpendicular fallback below.
+    if (proj > 0) {
+      return { roll: 0, pitch: 0, yaw: yawCmd };
+    }
     let alt = [0, 0, -1];
     ev = [alt[0] - vh[0] * dot(alt, vh), alt[1] - vh[1] * dot(alt, vh), alt[2] - vh[2] * dot(alt, vh)];
     evM = vlen(ev);
@@ -124,7 +128,8 @@ export function pursuitRates(st, target, cfg) {
   }
   lProj = vnorm(lProj);
   const rollErr = Math.atan2(dot(cross(ub, lProj), f), dot(ub, lProj));
-  const pCmd = clamp(cfg.kRoll * rollErr, -cfg.rollMax, cfg.rollMax);
+  const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
+  const pCmd = clamp(cfg.kRoll * rollErr - (cfg.kRollRate || 0) * omB[0], -cfg.rollMax, cfg.rollMax);
 
   // Required lift coefficient -> alpha command.
   const CLreq = (st.mass * aMag) / Math.max(qbar * CONST.S, 1);
@@ -133,7 +138,6 @@ export function pursuitRates(st, target, cfg) {
   // Pitch-rate feed-forward: rotate the body with the flight path at the lift the
   // aircraft actually has now.  This removes the turn-rate droop of a pure
   // proportional alpha loop without over-pitching past the alpha command.
-  const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
   const qFF = clamp(omB[1], -cfg.pitchMax, cfg.pitchMax);
   const qCmd = clamp(qFF + cfg.kPitch * (alphaCmd - (st.alpha || 0)), -cfg.pitchMax, cfg.pitchMax);
 
