@@ -144,9 +144,9 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
-import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=20b2cf5';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=20b2cf5';
-import { pursuitRates } from '../pursuit.js?v=20b2cf5';
+import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=fixfl1';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=fixfl1';
+import { pursuitRates } from '../pursuit.js?v=fixfl1';
 
 const cv = document.getElementById('cv');
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
@@ -471,12 +471,12 @@ function updateFlames(T) {
     const wob = 1 + 0.05 * Math.sin(t * 23 + f.phase * 1.4);
     f.outer.scale.set(rad * wob, rad * wob, FLAME_OUT_LEN * len * flick);
     f.core.scale.set(rad * wob, rad * wob, FLAME_CORE_LEN * len * flick);
-    f.mOuter.uniforms.inten.value = (0.45 + 0.55 * lvl) * fl;
-    f.mCore.uniforms.inten.value = (0.60 + 0.55 * lvl) * fl;
+    f.mOuter.uniforms.inten.value = (0.45 + 0.55 * lvl) * flick;
+    f.mCore.uniforms.inten.value = (0.60 + 0.55 * lvl) * flick;
     f.mOuter.uniforms.time.value = t; f.mCore.uniforms.time.value = t;
-    f.halo.material.opacity = (0.35 + 0.45 * lvl) * (0.9 + 0.1 * fl);
+    f.halo.material.opacity = (0.35 + 0.45 * lvl) * (0.9 + 0.1 * flick);
     f.halo.scale.set(1.3 + 0.7 * grow, 1.3 + 0.7 * grow, 1);
-    f.hot.material.opacity = (0.35 + 0.5 * lvl) * fl;
+    f.hot.material.opacity = (0.35 + 0.5 * lvl) * flick;
     f.hot.scale.set(0.55 + 0.35 * grow, 0.55 + 0.35 * grow, 1);
   }
 }
@@ -598,14 +598,16 @@ function clampScreen(x, y) {
   return [clamp(x, r, Math.max(r, window.innerWidth - r)), clamp(y, r, Math.max(r, window.innerHeight - r))];
 }
 cv.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   if (input.touch.active) return;
   // Finger down only records where the drag starts. The circle does NOT jump here
   // (so a single tap leaves the circle untouched).
   input.touch.active = true; input.touch.id = e.pointerId;
   input.touch.x = e.clientX; input.touch.y = e.clientY;
-  cv.setPointerCapture(e.pointerId);
+  try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
 });
 cv.addEventListener('pointermove', (e) => {
+  e.preventDefault();
   if (!input.touch.active || e.pointerId !== input.touch.id) return;
   // Drag: the circle moves by the finger's travel since the last event, and the
   // world direction under the circle becomes the new aim target.
