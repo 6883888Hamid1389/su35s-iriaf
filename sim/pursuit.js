@@ -134,7 +134,7 @@ export function pursuitRates(st, target, cfg) {
   const rollErr = Math.atan2(dot(cross(ub, lProj), f), dot(ub, lProj));
   const rollErrC = clamp(rollErr, -0.5, 0.5);
   const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
-  const bankExcess = bank - clamp(bank, -0.5, 0.5);
+  const bankExcess = bank - clamp(bank, -1.0, 1.0);
   const omB = qrotInv(q, [omW[0] / V, omW[1] / V, omW[2] / V]);
   const pCmd = clamp(cfg.kRoll * rollErrC - (cfg.kRollRate || 0) * omB[0] - 2.0 * bankExcess, -cfg.rollMax, cfg.rollMax);
 
