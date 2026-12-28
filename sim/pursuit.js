@@ -66,7 +66,10 @@ export function pursuitRates(st, target, cfg) {
     // Only a large off-target heading triggers a turn; this keeps the fighter
     // stable and prevents roll overshoot.
     if (proj > 0.5) {
-      return { roll: 0, pitch: 0, yaw: yawCmd };
+      // Level the wings while holding the (now aligned) heading.
+      const bank = Math.atan2(2 * (q[0] * q[1] + q[2] * q[3]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
+      const lvl = clamp(-1.5 * bank, -0.8, 0.8);
+      return { roll: lvl, pitch: 0, yaw: yawCmd };
     }
     let alt = [0, 0, -1];
     ev = [alt[0] - vh[0] * dot(alt, vh), alt[1] - vh[1] * dot(alt, vh), alt[2] - vh[2] * dot(alt, vh)];
