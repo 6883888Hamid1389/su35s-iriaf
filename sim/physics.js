@@ -199,6 +199,7 @@ export class FlightModel {
     this.throttle = 0.7;
     this.tvcOn = false;
     this.time = 0;
+    this.groundImpact = 0;   // downward speed (m/s) at the last ground contact, for landing damage
     this.buffet = 0;
     this.fuel = CONST.fuelMax;
     this.fuelL = this.fuel * 0.5; this.fuelR = this.fuel * 0.5;
@@ -544,7 +545,7 @@ export class FlightModel {
     const groundZ = -gAlt;
     if (this.pos[2] > groundZ) {
       this.pos[2] = groundZ;
-      if (this.vel[2] > 0) this.vel[2] = 0;
+      if (this.vel[2] > 0) { this.groundImpact = Math.max(this.groundImpact || 0, this.vel[2]); this.vel[2] = 0; }
       if (inp.brake) { this.vel[0] = 0; this.vel[1] = 0; }
       else {
         const vh = Math.hypot(this.vel[0], this.vel[1]);
