@@ -166,13 +166,13 @@ const GFX = (() => {
   const q = new URLSearchParams(location.search).get('gfx');
   const g = {
     mobile, level: 2,
-    pixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 2),
-    shadow: mobile ? 1024 : 2048, shadowHalf: mobile ? 240 : 420,
-    fogSteps: mobile ? 8 : 14, aoSamples: mobile ? 4 : 8, motionTaps: mobile ? 4 : 7,
-    refl: true, reflScale: mobile ? 0.33 : 0.5, motion: 0.65, ao: 0.85, fixed: false,
+    pixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 1.75) : Math.min(window.devicePixelRatio || 1, 2),
+    shadow: mobile ? 1024 : 2048, shadowHalf: mobile ? 260 : 420,
+    fogSteps: mobile ? 10 : 14, aoSamples: mobile ? 6 : 8, motionTaps: mobile ? 5 : 7,
+    refl: true, reflScale: mobile ? 0.4 : 0.6, motion: 0.65, ao: 0.85, fxaa: true, fixed: false,
   };
   if (q === 'low') { g.level = 0; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 1); g.fogSteps = 6; g.aoSamples = 3; g.motionTaps = 3; g.reflScale = 0.25; }
-  if (q === 'high') { g.mobile = false; g.level = 2; g.fixed = true; g.pixelRatio = 1; g.shadow = 2048; g.shadowHalf = 420; g.fogSteps = 14; g.aoSamples = 8; g.motionTaps = 7; g.reflScale = 0.5; }
+  if (q === 'high') { g.mobile = false; g.level = 2; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 2); g.shadow = 2048; g.shadowHalf = 420; g.fogSteps = 14; g.aoSamples = 8; g.motionTaps = 7; g.reflScale = 0.6; }
   return g;
 })();
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: false, powerPreference: 'high-performance' });
@@ -184,13 +184,13 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;           // one shadow update per frame, shared by reflection + main pass
 
 const scene = new THREE.Scene();
-const SKY_TOP = new THREE.Color(0x1b3560);
-const SKY_HOR = new THREE.Color(0xe89a5c);
+const SKY_TOP = new THREE.Color(0x2a67c2);
+const SKY_HOR = new THREE.Color(0xa6d0f2);
 scene.fog = null;                                // air haze is volumetric and done in the composite pass
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1.5, 40000);
-// Sunset sun: direction from the scene toward the sun (low, warm, in front-left of the runway).
-const SUN_DIR = new THREE.Vector3(-0.62, 0.21, 0.75).normalize();
+// Daytime sun: direction from the scene toward the sun (high, in front-left of the runway).
+const SUN_DIR = new THREE.Vector3(-0.42, 0.78, 0.46).normalize();
 const HDR_OK = renderer.capabilities.isWebGL2 !== false &&
   (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'));
 const HDR_TYPE = HDR_OK ? THREE.HalfFloatType : THREE.UnsignedByteType;
@@ -235,10 +235,10 @@ const POST = (() => {
     tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture },
     uInvViewProj: { value: new THREE.Matrix4() }, uPrevViewProj: { value: new THREE.Matrix4() }, uCurViewProj: { value: new THREE.Matrix4() },
     uCamPos: { value: new THREE.Vector3() }, uSunDir: { value: SUN_DIR },
-    uFogColor: { value: new THREE.Color(0.30, 0.36, 0.48) }, uSunScatter: { value: new THREE.Color(0.95, 0.50, 0.24) },
+    uFogColor: { value: new THREE.Color(0.62, 0.76, 0.92) }, uSunScatter: { value: new THREE.Color(1.0, 0.97, 0.88) },
     uRes: { value: new THREE.Vector2(2, 2) },
-    uTime: { value: 0 }, uExposure: { value: 0.86 }, uMotion: { value: GFX.motion },
-    uFogDens: { value: 0.00038 }, uFogHeight: { value: 620 }, uAO: { value: GFX.ao }, uAORadius: { value: 2.2 },
+    uTime: { value: 0 }, uExposure: { value: 0.95 }, uMotion: { value: GFX.motion },
+    uFogDens: { value: 0.00016 }, uFogHeight: { value: 950 }, uAO: { value: GFX.ao }, uAORadius: { value: 2.2 },
     uFogSteps: { value: GFX.fogSteps }, uAoSamples: { value: GFX.aoSamples }, uMotionTaps: { value: GFX.motionTaps },
   };
   const material = new THREE.ShaderMaterial({
@@ -341,12 +341,44 @@ const POST = (() => {
   quad.frustumCulled = false;
   const postScene = new THREE.Scene(); postScene.add(quad);
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // Second pass: FXAA anti-aliasing (smooths edges of the LDR composite image).
+  const rt2 = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  const fxaaMat = new THREE.ShaderMaterial({
+    uniforms: { tDiffuse: { value: rt2.texture }, uPx: { value: new THREE.Vector2(1, 1) }, uOn: { value: GFX.fxaa ? 1 : 0 } },
+    depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D tDiffuse; uniform vec2 uPx; uniform float uOn; varying vec2 vUv;
+      void main() {
+        vec3 cM = texture2D(tDiffuse, vUv).rgb;
+        if (uOn < 0.5) { gl_FragColor = vec4(cM, 1.0); return; }
+        vec3 cNW = texture2D(tDiffuse, vUv + vec2(-1.0, -1.0) * uPx).rgb;
+        vec3 cNE = texture2D(tDiffuse, vUv + vec2(1.0, -1.0) * uPx).rgb;
+        vec3 cSW = texture2D(tDiffuse, vUv + vec2(-1.0, 1.0) * uPx).rgb;
+        vec3 cSE = texture2D(tDiffuse, vUv + vec2(1.0, 1.0) * uPx).rgb;
+        vec3 lw = vec3(0.299, 0.587, 0.114);
+        float lNW = dot(cNW, lw), lNE = dot(cNE, lw), lSW = dot(cSW, lw), lSE = dot(cSE, lw), lM = dot(cM, lw);
+        float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+        float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));
+        float rdc = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+        dir = clamp(dir * (1.0 / (min(abs(dir.x), abs(dir.y)) + rdc)), vec2(-8.0), vec2(8.0)) * uPx;
+        vec3 rA = 0.5 * (texture2D(tDiffuse, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tDiffuse, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
+        vec3 rB = rA * 0.5 + 0.25 * (texture2D(tDiffuse, vUv - dir * 0.5).rgb + texture2D(tDiffuse, vUv + dir * 0.5).rgb);
+        float lB = dot(rB, lw);
+        gl_FragColor = vec4((lB < lMin || lB > lMax) ? rA : rB, 1.0);
+      }`,
+  });
+  const fxaaQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), fxaaMat);
+  fxaaQuad.frustumCulled = false;
+  const fxaaScene = new THREE.Scene(); fxaaScene.add(fxaaQuad);
   const prevVP = new THREE.Matrix4(), curVP = new THREE.Matrix4(), invVP = new THREE.Matrix4();
   let hasPrev = false;
   function resize(w, h) {
     const pr = renderer.getPixelRatio();
     const rw = Math.max(2, Math.floor(w * pr)), rh = Math.max(2, Math.floor(h * pr));
-    rt.setSize(rw, rh);
+    rt.setSize(rw, rh); rt2.setSize(rw, rh);
+    fxaaMat.uniforms.uPx.value.set(1 / rw, 1 / rh);
     refl.rt.setSize(Math.max(2, Math.floor(rw * GFX.reflScale)), Math.max(2, Math.floor(rh * GFX.reflScale)));
     uniforms.uRes.value.set(rw, rh);
   }
@@ -365,36 +397,38 @@ const POST = (() => {
     renderer.setRenderTarget(rt);
     renderer.clear();
     renderer.render(scene, camera);
-    renderer.setRenderTarget(null);
+    renderer.setRenderTarget(rt2);
     renderer.render(postScene, postCam);
+    renderer.setRenderTarget(null);
+    renderer.render(fxaaScene, postCam);
   }
   function snap() { hasPrev = false; }
-  return { rt, uniforms, resize, render, snap, material };
+  return { rt, rt2, uniforms, resize, render, snap, material, fxaaMat };
 })();
 
-// Image-based light: small sunset sky/ground canvas -> PMREM env map. Gives the glass canopy,
+// Image-based light: small daytime sky/ground canvas -> PMREM env map. Gives the glass canopy,
 // metal, paint and clear-coat layer real reflections without loading any image file.
 {
   const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const g = c.getContext('2d');
   const grd = g.createLinearGradient(0, 0, 0, 128);
-  grd.addColorStop(0.0, '#22386a'); grd.addColorStop(0.34, '#6d6f9a'); grd.addColorStop(0.46, '#e9a06e');
-  grd.addColorStop(0.50, '#ffd2a0'); grd.addColorStop(0.53, '#6a5a4a'); grd.addColorStop(0.70, '#3a3128'); grd.addColorStop(1.0, '#1d1a16');
+  grd.addColorStop(0.0, '#1c55b0'); grd.addColorStop(0.30, '#3f83d6'); grd.addColorStop(0.46, '#8fc0ea');
+  grd.addColorStop(0.50, '#e2eef8'); grd.addColorStop(0.53, '#5e6c55'); grd.addColorStop(0.75, '#414c39'); grd.addColorStop(1.0, '#262b22');
   g.fillStyle = grd; g.fillRect(0, 0, 256, 128);
-  const sg = g.createRadialGradient(86, 60, 1, 86, 60, 48);
-  sg.addColorStop(0, 'rgba(255,244,220,1)'); sg.addColorStop(0.25, 'rgba(255,200,140,.75)'); sg.addColorStop(1, 'rgba(255,170,100,0)');
+  const sg = g.createRadialGradient(86, 52, 1, 86, 52, 48);
+  sg.addColorStop(0, 'rgba(255,255,252,1)'); sg.addColorStop(0.25, 'rgba(255,250,235,.75)'); sg.addColorStop(1, 'rgba(255,246,225,0)');
   g.fillStyle = sg; g.fillRect(0, 0, 256, 128);
   const et = new THREE.CanvasTexture(c);
   et.mapping = THREE.EquirectangularReflectionMapping; et.colorSpace = THREE.SRGBColorSpace;
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromEquirectangular(et).texture;
-  scene.environmentIntensity = 0.55;
+  scene.environmentIntensity = 0.6;
   pmrem.dispose(); et.dispose();
 }
 
-// Sunset light: low warm sun with soft directional shadows + cool sky fill.
-scene.add(new THREE.HemisphereLight(0x9fb6e0, 0x4a3628, 0.36));
-const sun = new THREE.DirectionalLight(0xffb06a, 2.5);
+// Daylight: high sun with soft directional shadows + blue sky fill.
+scene.add(new THREE.HemisphereLight(0xbcd7ff, 0x6a6a52, 0.75));
+const sun = new THREE.DirectionalLight(0xfff4e0, 2.8);
 sun.castShadow = true;
 sun.shadow.mapSize.set(GFX.shadow, GFX.shadow);
 const SH = GFX.shadowHalf;
@@ -403,25 +437,25 @@ sun.shadow.camera.near = 60; sun.shadow.camera.far = 1600;
 sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.9; sun.shadow.radius = 3;
 sun.shadow.camera.updateProjectionMatrix();
 scene.add(sun); scene.add(sun.target);
-const fill = new THREE.DirectionalLight(0x8fa6d8, 0.45);
+const fill = new THREE.DirectionalLight(0x9fc0ff, 0.4);
 fill.position.set(0.5, 0.5, -0.7);
 scene.add(fill);
 
-// Sunset sky dome: warm horizon, blue zenith, sun disc and glow.
+// Day sky dome: blue zenith, pale horizon, bright sun disc and halo.
 let skyMesh = null;
 {
   const skyGeo = new THREE.SphereGeometry(30000, 32, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: { top: { value: SKY_TOP }, hor: { value: SKY_HOR }, sunDir: { value: SUN_DIR },
-      sunCol: { value: new THREE.Color(0xffb066) }, groundC: { value: new THREE.Color(0x5e5044) } },
+      sunCol: { value: new THREE.Color(0xfff8ea) }, groundC: { value: new THREE.Color(0x6c7a66) } },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: `uniform vec3 top, hor, sunDir, sunCol, groundC; varying vec3 vP;
       void main(){ vec3 d = normalize(vP); float h = d.y;
         float t = smoothstep(-0.02, 0.55, h); vec3 col = mix(hor, top, pow(t, 0.75));
         col = mix(groundC, col, smoothstep(-0.12, 0.01, h));
         float sd = max(dot(d, sunDir), 0.0);
-        col += sunCol * (pow(sd, 1400.0) * 14.0 + pow(sd, 60.0) * 1.1 + pow(sd, 6.0) * 0.35) * smoothstep(-0.15, 0.05, h);
+        col += sunCol * (pow(sd, 1400.0) * 16.0 + pow(sd, 80.0) * 0.8 + pow(sd, 8.0) * 0.25) * smoothstep(-0.15, 0.05, h);
         gl_FragColor = vec4(col, 1.0); }`,
   });
   skyMesh = new THREE.Mesh(skyGeo, skyMat);
@@ -469,13 +503,13 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   const N = 256;
   const c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d');
-  g.fillStyle = '#33412d'; g.fillRect(0, 0, N, N);
-  g.fillStyle = 'rgba(122,136,88,.22)';
+  g.fillStyle = '#465c36'; g.fillRect(0, 0, N, N);
+  g.fillStyle = 'rgba(150,165,100,.22)';
   for (let i = 0; i < 120; i++) {
     const x = Math.random() * N, y = Math.random() * N, s = 5 + Math.random() * 20;
     g.fillRect(x, y, s, s * (0.4 + Math.random()));
   }
-  g.fillStyle = 'rgba(60,74,46,.28)';
+  g.fillStyle = 'rgba(70,90,52,.28)';
   for (let i = 0; i < 70; i++) g.fillRect(Math.random() * N, Math.random() * N, 8 + Math.random() * 26, 8 + Math.random() * 22);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -501,7 +535,7 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   const segs = GFX.mobile ? 96 : 150, SIZE = 30000, cx = AIRFIELD.cx, cz = AIRFIELD.cz;
   const g = new THREE.PlaneGeometry(SIZE, SIZE, segs, segs); g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position; const colors = new Float32Array(pos.count * 3);
-  const cLow = [0.10, 0.14, 0.07], cMid = [0.19, 0.17, 0.12], cRock = [0.30, 0.27, 0.24], cHigh = [0.52, 0.48, 0.46];
+  const cLow = [0.16, 0.22, 0.10], cMid = [0.27, 0.26, 0.17], cRock = [0.42, 0.38, 0.33], cHigh = [0.72, 0.70, 0.68];
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
     const h = terrainHeight(x, z);
@@ -519,7 +553,7 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   scene.add(terrain);
 }
 
-// Soft clouds for depth and speed cue (warm sunset tint).
+// Soft clouds for depth and speed cue (white daytime clouds).
 {
   const N = 128;
   const c = document.createElement('canvas'); c.width = c.height = N;
@@ -530,7 +564,7 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd; g.fillRect(0, 0, N, N);
   const tex = new THREE.CanvasTexture(c);
-  const mat = new THREE.SpriteMaterial({ map: tex, color: 0xffd2b4, transparent: true, opacity: 0.55, depthWrite: false, fog: false });
+  const mat = new THREE.SpriteMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
   for (let i = 0; i < 60; i++) {
     const s = new THREE.Sprite(mat);
     s.position.set((Math.random() - 0.5) * 24000, 1500 + Math.random() * 2400, (Math.random() - 0.5) * 24000);
@@ -1426,7 +1460,7 @@ function updateGun(dt) {
 const dmg = new DamageSystem(AIRCRAFT_PARTS);
 const FX = {
   over: false, prevPos: null, shock: 0, partsRoot: null, partMeshes: {}, debris: [], particles: [], pool: [],
-  maxParticles: GFX.mobile ? 70 : 140, audio: null, smokeT: 0,
+  maxParticles: GFX.mobile ? 70 : 140, audio: null, smokeT: 0, gearLift: 0,
   texSmoke: null, texFire: null, texSpark: null,
 };
 const _bp0 = new THREE.Vector3(), _bp1 = new THREE.Vector3(), _dmgV = new THREE.Vector3(), _dmgW = new THREE.Vector3(), _dq = new THREE.Quaternion(), _dv3 = new THREE.Vector3();
@@ -1616,30 +1650,33 @@ function updateDebris(dt) {
 }
 // Called every frame after the physics step: CCD sweep, ground/part damage, depenetration.
 function afterPhysicsDamage(dt) {
-  // Ground support by shape: while the wheels are on the ground and the aircraft is pitched
-  // up for take-off, the rear colliders must not sink into the runway; the CG rises by the
-  // lowest collider dip, like rotation about the main gear.  A real bank on the ground is
-  // NOT supported, so a wing tip that digs in still touches the ground and takes damage.
-  if (vPos.y - GEAR_H < 1.6) {
+  // Ground support by shape: while the wheels are on the runway (take-off rotation or a
+  // banked roll), raise the wheel contact plane by the lowest collider dip so no part
+  // sinks into the ground.  The fighter rides on its lowest part (main gear, tail or
+  // wing tip), so a banked take-off never digs a wing in and never takes damage.
+  // In the air the contact plane goes back to the gear height without moving the aircraft.
+  const wheelAlt = -model.pos[2] - model.groundAlt;
+  if (model.onGround || wheelAlt < 0.05) {
     const qq = planeGroup.quaternion, qa = [qq.x, qq.y, qq.z, qq.w];
-    const upT = qrot3(qa, [0, 1, 0]);
-    const bank = Math.abs(Math.atan2(upT[0], upT[1]));
-    if (bank < 7 * DEG) {
-      let minB = 1e9;
-      for (const part of dmg.parts) {
-        if (part.detached) continue;
-        for (const c of part.colliders) {
-          const wc = qrot3(qa, c.c);
-          const b = vPos.y + wc[1] - c.r;
-          if (b < minB) minB = b;
-        }
-      }
-      if (minB < 0) {
-        const lift = Math.min(-minB, 3.5);
-        model.pos[2] -= lift; vPos.y += lift; planeGroup.position.y = vPos.y;
-        if (model.onGround && model.vel[2] > 0) model.vel[2] = 0;
+    let minB = 1e9;
+    for (const part of dmg.parts) {
+      if (part.detached) continue;
+      for (const c of part.colliders) {
+        const wc = qrot3(qa, c.c);
+        const b = vPos.y + wc[1] - c.r;
+        if (b < minB) minB = b;
       }
     }
+    const target = Math.max(0, Math.min(-minB, 7.5));
+    FX.gearLift = target >= FX.gearLift ? target : Math.max(target, FX.gearLift - 4 * dt);
+    const ga = GEAR_H + FX.gearLift;
+    if (Math.abs(ga - model.groundAlt) > 1e-4) {
+      model.groundAlt = ga; model.pos[2] = -ga;
+      model.vel[2] = 0; model.groundImpact = 0;
+      updatePlaneTransform(); vPos.copy(planeGroup.position);
+    }
+  } else if (FX.gearLift > 0) {
+    FX.gearLift = 0; model.groundAlt = GEAR_H;
   }
   const p = [vPos.x, vPos.y, vPos.z];
   const v3 = toThree(model.vel, _dmgV), w3 = toThree(model.omega, _dmgW);
@@ -1701,7 +1738,7 @@ function resetDamageVisuals() {
   if (refs.airframeMesh) refs.airframeMesh.visible = true;
   for (const p of FX.particles) { p.active = false; p.sprite.visible = false; }
   FX.particles.length = 0;
-  FX.over = false; FX.prevPos = null; FX.shock = 0; FX.smokeT = 0;
+  FX.over = false; FX.prevPos = null; FX.shock = 0; FX.smokeT = 0; FX.gearLift = 0;
   dmg.reset();
 }
 
@@ -1952,18 +1989,17 @@ function updateSun() {
 let lowFpsStreak = 0;
 function adaptQuality() {
   if (GFX.fixed || GFX.level <= 0) return;
-  if (perf.fps < 26) lowFpsStreak++; else if (perf.fps > 40) lowFpsStreak = 0;
-  if (lowFpsStreak < 3) return;
+  if (perf.fps < 20) lowFpsStreak++; else if (perf.fps > 34) lowFpsStreak = 0;
+  if (lowFpsStreak < 4) return;
   lowFpsStreak = 0; GFX.level--;
   if (GFX.level === 1) {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
-    POST.uniforms.uFogSteps.value = 6; POST.uniforms.uAoSamples.value = 3; POST.uniforms.uMotionTaps.value = 3;
+    // Keep the sharp full-resolution image; only trim the expensive post effects.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    POST.uniforms.uFogSteps.value = 8; POST.uniforms.uAoSamples.value = 3; POST.uniforms.uMotionTaps.value = 3;
   } else {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.75));
-    POST.uniforms.uFogSteps.value = 4; POST.uniforms.uAoSamples.value = 0; POST.uniforms.uMotionTaps.value = 1; POST.uniforms.uMotion.value = 0;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
+    POST.uniforms.uFogSteps.value = 5; POST.uniforms.uAoSamples.value = 0; POST.uniforms.uMotionTaps.value = 1; POST.uniforms.uMotion.value = 0;
     GFX.refl = false; refl.enabled = false;
-    renderer.shadowMap.enabled = false;
-    scene.traverse((o) => { if (o.isMesh && o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) m.needsUpdate = true; } });
   }
   resize();
 }

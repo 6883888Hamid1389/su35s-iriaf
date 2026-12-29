@@ -165,6 +165,10 @@ export class DamageSystem {
     if (this.exploded) return { events, push };
     const [px, py, pz] = s.pos, q = s.q, v = s.vel, w = s.angVel || [0, 0, 0];
     // --- 1. Ground contact for each compound collider (localised damage) ---
+    // While the wheels carry the fighter on the runway (onGround, no hard vertical
+    // impact) the other parts never take scratch damage: a banked roll or take-off
+    // rotation is supported by the ground shape, not punished as a crash.
+    const rolling = !!s.onGround && (s.verticalImpact || 0) <= COL.groundScratch;
     let lowest = 1e9;
     const bottoms = [];
     for (const part of this.parts) {
@@ -187,12 +191,14 @@ export class DamageSystem {
             v[2] + w[0] * r[1] - w[1] * r[0],
           ];
           const hs = Math.hypot(vp[0], vp[2]);
-          if (hs > 2.5) {
-            const rate = hs * (2.0 + pen * 3.0) * (s.onGround ? 0.12 : 1.0);
+          if (hs > 2.5 && !rolling) {
+            const rate = hs * (2.0 + pen * 3.0);
             this.report(part, rate * dt, hs, events);
           }
-          part.scratch += hs * dt;
-          if (pen > 0.9 && hs > COL.groundExtreme) this.shatter(events, 'ground');
+          if (!rolling) {
+            part.scratch += hs * dt;
+            if (pen > 0.9 && hs > COL.groundExtreme) this.shatter(events, 'ground');
+          }
         }
       }
       bottoms.push([part, pmin]);
