@@ -152,12 +152,13 @@ export const CONST = {
 
   // Flight envelope / effects
   gLimit: 10.5,          // [EST] soft warning threshold (display only; not a hard limiter)
+  groundRoll: 0.30,      // [EST] wheel rolling deceleration on paved ground (m/s2, ~mu 0.03)
   fuelSFC: 1.1e-5,       // legacy compatibility (not used)
   mass: 25000,           // compat (runtime mass is this.mass)
 };
 
 export class FlightModel {
-  constructor() { this.env = { wind: [0, 0, 0], turbulence: 0 }; this.reset(); }
+  constructor() { this.env = { wind: [0, 0, 0], turbulence: 0 }; this.groundAlt = 0; this.reset(); }
 
   // Optional environment controls (tests / UI)
   setEnvironment(env) {
@@ -175,8 +176,23 @@ export class FlightModel {
     if (side === 'R') this.failR = !!failed;
   }
 
+  // Parked on the runway: zero speed, throttle at idle, wheels on the ground at `alt`
+  // (landing-gear height above the ground plane).  Used by the 3D airbase start.
+  groundPark(alt = 0, fuel = CONST.fuelMax) {
+    this.groundAlt = clamp(alt, 0, 20);
+    this.reset();
+    this.pos = [0, 0, -this.groundAlt];
+    this.vel = [0, 0, 0];
+    this.throttle = 0;
+    this.time = 0;
+    this.engineL = { spool: 0, ab: 0, thrust: CONST.Tidle, rpm: CONST.idleRpm, sfc: CONST.sfcDry };
+    this.engineR = { spool: 0, ab: 0, thrust: CONST.Tidle, rpm: CONST.idleRpm, sfc: CONST.sfcDry };
+    this.onGround = true;
+    this.setFuel(fuel);
+  }
+
   reset() {
-    this.pos = [0, 0, -2000];
+    this.pos = [0, 0, -(2000 + (this.groundAlt || 0))];
     this.vel = [200, 0, 0];
     this.q = [1, 0, 0, 0];
     this.omega = [0, 0, 0];
@@ -210,7 +226,8 @@ export class FlightModel {
   _substep(dt, inp) {
     const C = CONST, g = C.g;
     const q = this.q;
-    const alt = Math.max(0, -this.pos[2]);
+    const gAlt = this.groundAlt || 0;
+    const alt = Math.max(0, -this.pos[2] - gAlt);
     const atmo = isaAt(alt);
     const rho = atmo.rho, aSound = atmo.a;
 
@@ -522,11 +539,24 @@ export class FlightModel {
     this.pos[1] += this.vel[1] * dt;
     this.pos[2] += this.vel[2] * dt;
 
-    // Ground contact (simple, no penetration)
-    if (this.pos[2] > 0) {
-      this.pos[2] = 0;
+    // Ground contact (simple, no penetration).  Wheels roll with light rolling
+    // friction so the fighter can accelerate and take off; the brake holds it still.
+    const groundZ = -gAlt;
+    if (this.pos[2] > groundZ) {
+      this.pos[2] = groundZ;
       if (this.vel[2] > 0) this.vel[2] = 0;
-      this.vel[0] *= 0.98; this.vel[1] *= 0.98;
+      if (inp.brake) { this.vel[0] = 0; this.vel[1] = 0; }
+      else {
+        const vh = Math.hypot(this.vel[0], this.vel[1]);
+        if (vh > 0) {
+          const dv = Math.min(vh, C.groundRoll * dt);
+          this.vel[0] -= (this.vel[0] / vh) * dv;
+          this.vel[1] -= (this.vel[1] / vh) * dv;
+        }
+      }
+      this.onGround = true;
+    } else {
+      this.onGround = false;
     }
 
     // --- Derived telemetry quantities ---
@@ -584,7 +614,8 @@ export class FlightModel {
     const spdKmh = vlen(this.vel) * 3.6;
     return {
       alphaDeg, betaDeg, pitchDeg, rollDeg, headingDeg, flightPathDeg, spdKmh,
-      alt: -this.pos[2],
+      alt: -this.pos[2] - (this.groundAlt || 0),
+      onGround: !!this.onGround,
       throttle: this.throttle,
       tvc: this.tvcOn,
       nozzlePitchDeg: (this.nozzle.pL + this.nozzle.pR) * 0.5 * DEG,

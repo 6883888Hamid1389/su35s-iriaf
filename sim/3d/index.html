@@ -104,6 +104,7 @@
   <div>نرخ رول/پیچ/یاو: <span id="rates">0/0/0</span>°/s</div>
   <div>گاز: <span id="thr">0</span>% &nbsp; RPM: <span id="rpm">0</span>% &nbsp; AB: <span id="ab">خاموش</span></div>
   <div>سوخت: <span id="fuel">0</span> kg &nbsp; نازل: <span id="noz">0</span>°</div>
+  <div>کاکپیت: <span id="canopy">باز</span> &nbsp; توپ ۳۰mm: <span id="gunAmmo">150</span></div>
   <div>TVC: <span id="tvcs">خاموش</span></div>
   <div>حالت: <span id="mode">مربی</span></div>
   <div id="status" class="ok">پرواز عادی</div>
@@ -119,7 +120,9 @@
   در حالت مانور، انگشت را روی صفحه بکش: بالا/پایین = پیچ، چپ/راست = رول. با رها کردن انگشت، فرمان به مرکز برمی‌گردد.<br>
   کبرا: حالت مانور + گاز کامل + TVC روشن، سرعت را حدود ۴۰۰ تا ۶۰۰ km/h نگه دار، بعد انگشت را بالا نگه دار و نزدیک AoA ۱۰۰ تا ۱۱۵° رها کن. دماغه کم‌کم بالا می‌رود و مسیر پرواز تقریباً تراز می‌ماند. در سرعت بالاتر (۷۰۰ به بالا) دماغه بالا می‌رود ولی مسیر پرواز هم بالا می‌کشد. دکمه‌ها/فلش‌ها هم فرمان پیچ و رول می‌دهند.<br>
   گاز بالای ۸۰٪ پس‌سوز را روشن می‌کند و شعلهٔ موتور دیده می‌شود. با TVC روشن، نازل‌ها همراه فرمان خم می‌شوند.<br>
-  کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
+  جنگنده اول روی باند فرودگاه نظامی پارک است و کاکپیتش باز است؛ گاز را بالا ببر تا اول کاکپیت بسته شود و بعد اوج بگیرد (در پرواز عادی خودش دماغه را کمی بالا می‌کشد).<br>
+  توپ ۳۰ میلی‌متری: دکمهٔ «شلیک توپ» یا F/فاصله را نگه دار. ۱۵۰ گلوله دارد.<br>
+  کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، F شلیک، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
 
@@ -132,10 +135,13 @@
 </div>
 
 <div id="bottom">
-  <div id="thrWrap"><span>گاز: <b id="thrLabel">100</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="100"></div>
+  <div id="thrWrap"><span>گاز: <b id="thrLabel">0</b>%</span><input id="thrSlider" type="range" min="0" max="100" value="0"></div>
   <div class="row">
     <button id="modeBtn">حالت: هدایت</button>
     <button id="tvcBtn">TVC: خاموش</button>
+  </div>
+  <div class="row">
+    <button id="gunBtn">شلیک توپ</button>
     <button id="resetBtn">ریست</button>
   </div>
 </div>
@@ -160,7 +166,7 @@ const SKY_TOP = new THREE.Color(0x3d74b8);
 const SKY_HOR = new THREE.Color(0xb9d4ea);
 scene.fog = new THREE.Fog(SKY_HOR, 300, 16000);
 
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 40000);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1.5, 40000);
 
 // Image-based light: small sky/ground canvas -> PMREM env map. Gives the glass canopy,
 // metal and paint real reflections without loading any image file.
@@ -228,7 +234,8 @@ scene.add(fill);
   tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(80000, 80000),
-    new THREE.MeshLambertMaterial({ map: tex })
+    // Depth bias keeps the airbase pads (a few cm above the ground) on top at distance
+    new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = 0;
@@ -255,6 +262,83 @@ scene.add(fill);
     scene.add(s);
   }
 }
+
+// --- Military airbase: runway, taxiway, apron, three hardened aircraft shelters ---
+// The Su-35 parks at the start of the runway (Three z = 0) and faces +z (physics +x).
+const SHELTERS = [{ x: -215, z: 300 }, { x: -215, z: 500 }, { x: -215, z: 700 }];
+const GEAR_H = 1.15;              // wheel contact height below the model origin (m)
+const RUNWAY = { width: 60, start: -260, end: 2900, y: 0.22 };
+function buildAirbase() {
+  const grp = new THREE.Group();
+  grp.name = 'airbase';
+  scene.add(grp);
+  const addPad = (w, l, x, z, mat, y) => {
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -2; mat.polygonOffsetUnits = -2;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, l), mat);
+    m.rotation.x = -Math.PI / 2; m.position.set(x, y, z);
+    grp.add(m); return m;
+  };
+  // Runway texture: dark asphalt, edge lines, dashed centreline, threshold bars.
+  const rwCanvas = document.createElement('canvas'); rwCanvas.width = 256; rwCanvas.height = 2048;
+  {
+    const g = rwCanvas.getContext('2d');
+    g.fillStyle = '#2e3133'; g.fillRect(0, 0, 256, 2048);
+    for (let i = 0; i < 1400; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.08)';
+      g.fillRect(Math.random() * 256, Math.random() * 2048, 2 + Math.random() * 5, 2 + Math.random() * 5);
+    }
+    g.fillStyle = '#dfe3e2';
+    g.fillRect(9, 0, 5, 2048); g.fillRect(242, 0, 5, 2048);          // edge lines
+    for (let y = 130; y < 2048 - 150; y += 52) g.fillRect(126, y, 4, 30); // centreline dashes
+    for (let i = 0; i < 8; i++) {                                     // threshold bars
+      const x = 28 + i * 26;
+      g.fillRect(x, 18, 14, 92); g.fillRect(x, 2048 - 110, 14, 92);
+    }
+    // Runway numbers: the texture is viewed from behind the threshold, so mirror
+    // the glyphs horizontally to read normally from the approach direction.
+    g.fillStyle = '#e8ecea'; g.font = 'bold 54px Tahoma'; g.textAlign = 'center';
+    g.save(); g.translate(128, 200); g.scale(-1, 1); g.fillText('01', 0, 0); g.restore();
+    g.save(); g.translate(128, 1848); g.rotate(Math.PI); g.scale(-1, 1); g.fillText('19', 0, 0); g.restore();
+  }
+  const rwTex = new THREE.CanvasTexture(rwCanvas);
+  rwTex.colorSpace = THREE.SRGBColorSpace;
+  rwTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const rwLen = RUNWAY.end - RUNWAY.start;
+  addPad(RUNWAY.width, rwLen, 0, (RUNWAY.start + RUNWAY.end) / 2, new THREE.MeshLambertMaterial({ map: rwTex }), RUNWAY.y);
+
+  const asphalt = new THREE.MeshLambertMaterial({ color: 0x383b3d });
+  const concrete = new THREE.MeshLambertMaterial({ color: 0x8a8a82 });
+  // Parallel taxiway + two connectors + apron in front of the shelters.
+  addPad(24, 950, -72, 650, asphalt, RUNWAY.y * 0.8);
+  addPad(54, 24, -45, 250, asphalt, RUNWAY.y * 0.7);
+  addPad(54, 24, -45, 1050, asphalt, RUNWAY.y * 0.7);
+  addPad(208, 660, -176, 500, concrete, RUNWAY.y * 0.6);
+
+  // Hardened aircraft shelter: concrete arch, open toward the taxiway (+x).
+  const R = 13, L = 32, T = 0.7;
+  const shellGeo = (r) => { const g = new THREE.CylinderGeometry(r, r, L, 16, 1, true, 0, Math.PI); g.rotateZ(Math.PI / 2); return g; };
+  const archOuter = shellGeo(R), archInner = shellGeo(R - T);
+  const outerMat = new THREE.MeshLambertMaterial({ color: 0x93938b, side: THREE.DoubleSide });
+  const innerMat = new THREE.MeshBasicMaterial({ color: 0x23272a, side: THREE.BackSide });
+  const wallGeo = new THREE.CircleGeometry(R, 16, 0, Math.PI); wallGeo.rotateY(Math.PI / 2);
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0x5c5f58, side: THREE.DoubleSide });
+  const lipGeo = new THREE.RingGeometry(R - T, R, 16, 1, 0, Math.PI); lipGeo.rotateY(-Math.PI / 2);
+  for (const s of SHELTERS) {
+    const sh = new THREE.Group();
+    const outer = new THREE.Mesh(archOuter, outerMat); outer.position.set(s.x, 0, s.z);
+    const inner = new THREE.Mesh(archInner, innerMat); inner.position.copy(outer.position);
+    const wall = new THREE.Mesh(wallGeo, wallMat); wall.position.set(s.x - L / 2, 0, s.z);
+    const lip = new THREE.Mesh(lipGeo, outerMat); lip.position.set(s.x + L / 2, 0, s.z);
+    sh.add(outer, inner, wall, lip); grp.add(sh);
+    // dark floor strip inside so the jet stands in shadow, plus a yellow guide line
+    const floor = addPad(2 * R - 2, L, s.x, s.z, new THREE.MeshLambertMaterial({ color: 0x3c3e3d }), RUNWAY.y * 0.8);
+    addPad(0.4, L, s.x, s.z, new THREE.MeshBasicMaterial({ color: 0xc8b03a }), RUNWAY.y * 0.9);
+  }
+  // Taxiway centreline (yellow) and runway holding bars at the apron exit.
+  addPad(0.5, 900, -72, 650, new THREE.MeshBasicMaterial({ color: 0xc8b03a }), RUNWAY.y);
+  addPad(22, 0.9, -72, 200, new THREE.MeshBasicMaterial({ color: 0xc8b03a }), RUNWAY.y);
+}
+buildAirbase();
 
 // --- TVC nozzles + afterburner flames ----------------------------------------
 // The reference model is one airframe mesh (no separate nozzle nodes), so each
@@ -482,6 +566,47 @@ function updateFlames(T) {
   }
 }
 
+// --- Canopy (movable glass bubble) + parked jets in the shelters ----------------
+// The model has a separate "Canopy" glass mesh.  It is re-hinged at the rear of the
+// bubble so it can swing open upward while the fighter is parked, then close again.
+const canopyAnim = { mesh: null, pivot: null, openAngle: 50 * Math.PI / 180, hinge: [0, 1.42, 7.30] };
+function setupCanopy(modelScene) {
+  let c = null;
+  modelScene.traverse((o) => { if (o.isMesh && o.name === 'Canopy') c = o; });
+  if (!c) return;
+  c.updateMatrix();
+  c.geometry.applyMatrix4(c.matrix);       // bake into planeGroup-local coordinates
+  c.position.set(0, 0, 0); c.quaternion.identity(); c.scale.set(1, 1, 1); c.updateMatrix();
+  const pivot = new THREE.Group();
+  pivot.position.set(canopyAnim.hinge[0], canopyAnim.hinge[1], canopyAnim.hinge[2]);
+  planeGroup.add(pivot);
+  pivot.add(c);
+  c.position.set(-canopyAnim.hinge[0], -canopyAnim.hinge[1], -canopyAnim.hinge[2]);
+  c.frustumCulled = true;
+  canopyAnim.mesh = c; canopyAnim.pivot = pivot;
+}
+// Three static Su-35s parked in the shelters (clone of the loaded model).
+function setupShelterJets(modelScene) {
+  for (const s of SHELTERS) {
+    const cl = modelScene.clone(true);
+    cl.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry = o.geometry.clone();          // own copy (no shared nozzle animation)
+      if (o.name === 'Airframe') {
+        // geometry already baked into plane-local frame by setupNozzles
+        o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1); o.updateMatrix();
+      } else if (o.name === 'Canopy') {
+        // canopy mesh is re-hinged only on the flyable model; bake the parked copy here
+        o.updateMatrix(); o.geometry.applyMatrix4(o.matrix);
+        o.position.set(0, 0, 0); o.quaternion.identity(); o.scale.set(1, 1, 1); o.updateMatrix();
+      }
+    });
+    cl.position.set(s.x + 2, GEAR_H, s.z);       // nose points +x, out of the shelter
+    cl.rotation.y = Math.PI / 2;
+    scene.add(cl);
+  }
+}
+
 // Aircraft model
 const planeGroup = new THREE.Group();
 scene.add(planeGroup);
@@ -521,7 +646,10 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
     let airframe = null;
     m.traverse((o) => { if (o.isMesh && o.name === 'Airframe') airframe = o; });
     if (airframe) setupNozzles(airframe);
+    setupShelterJets(m);        // clone before the canopy is re-hinged
+    setupCanopy(m);
     setupFlames();
+    setupMuzzleFlash();
     modelReady = true;
     document.getElementById('loading').style.display = 'none';
   })
@@ -535,7 +663,9 @@ const model = new FlightModel();
 // Start at ~60% internal fuel (24.2 t, close to normal take-off weight). Full ferry tanks
 // (28.8 t) made the fighter noticeably sluggish in turns; combat/demo load is lighter.
 const START_FUEL = CONST.fuelMax * 0.6;
-model.setFuel(START_FUEL);
+// Start parked at the beginning of the runway, wheels on the ground.
+const PARK_ALT = GEAR_H;
+model.groundPark(PARK_ALT, START_FUEL);
 const FIXED = 1 / 120;
 let acc = 0, lastT = performance.now();
 
@@ -552,11 +682,18 @@ let acc = 0, lastT = performance.now();
 const input = {
   touch: { active: false, id: null, x: 0, y: 0, lastDrag: 0 },
   dp: { up: false, down: false, left: false, right: false },
-  throttle: 1.0, tvc: false, mode: 'normal',
+  throttle: 0.0, tvc: false, mode: 'normal', firing: false,
   // Manual stick deflection for maneuver mode (x right, y up). Touch drag and the
   // dpad/arrow keys both feed it; it returns to zero when the finger is released.
   manual: { x: 0, y: 0 },
 };
+// Start-up mechanism: fighter parked with the canopy open and brakes on.  When the
+// throttle leaves zero the canopy closes first (parked -> closing -> ready); only
+// then does thrust reach the engines and the brakes release, so the fighter rolls
+// down the runway and takes off.
+const mech = { phase: 'parked', canopy: 1 };   // canopy: 1 = open, 0 = closed
+const CANOPY_TIME = 1.2;                       // s, full close time
+function canFireGun() { return mech.phase === 'ready'; }
 const steer = { sx: 0, sy: 0 };
 const MAN_STICK_RADIUS = () => Math.min(window.innerWidth, window.innerHeight) * 0.22;
 function resetManual() {
@@ -669,10 +806,22 @@ document.querySelectorAll('#dpad button').forEach((b) => {
 
 const thrSlider = document.getElementById('thrSlider');
 const thrLabel = document.getElementById('thrLabel');
+function setThrottleUI(v) {
+  input.throttle = clamp(v, 0, 1);
+  thrSlider.value = Math.round(input.throttle * 100);
+  thrLabel.textContent = thrSlider.value;
+}
 thrSlider.addEventListener('input', () => {
   input.throttle = Number(thrSlider.value) / 100;
   thrLabel.textContent = thrSlider.value;
 });
+let gunHeld = false;
+const gunBtn = document.getElementById('gunBtn');
+gunBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); gunHeld = true; gunBtn.classList.add('on'); try { gunBtn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } });
+const gunOff = () => { gunHeld = false; gunBtn.classList.remove('on'); };
+gunBtn.addEventListener('pointerup', gunOff);
+gunBtn.addEventListener('pointercancel', gunOff);
+gunBtn.addEventListener('pointerleave', gunOff);
 const tvcBtn = document.getElementById('tvcBtn');
 function refreshTvcBtn() {
   tvcBtn.textContent = 'TVC: ' + (input.tvc ? 'روشن' : 'خاموش');
@@ -689,11 +838,15 @@ function refreshMode() {
 }
 modeBtn.onclick = cycleMode;
 let camInit = false;
-document.getElementById('resetBtn').onclick = () => {
-  model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
+function resetToPark() {
+  model.groundPark(PARK_ALT, START_FUEL);
+  mech.phase = 'parked'; mech.canopy = 1;
+  resetGun(); gunHeld = false; gunBtn.classList.remove('on');
+  endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
   centerStick(); resetManual();
-  setThrottleUI(1.0);
-};
+  setThrottleUI(0);
+}
+document.getElementById('resetBtn').onclick = resetToPark;
 
 const keys = {};
 window.addEventListener('keydown', (e) => {
@@ -701,10 +854,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'r' || e.key === 'R') document.getElementById('resetBtn').click();
   if (e.key === 'v' || e.key === 'V') { input.tvc = !input.tvc; refreshTvcBtn(); }
   if (e.key === 'm' || e.key === 'M') modeBtn.click();
-  if (e.key === 't' || e.key === 'T') {
-    input.throttle = input.throttle > 0.5 ? 0 : 1;
-    thrSlider.value = Math.round(input.throttle * 100); thrLabel.textContent = thrSlider.value;
-  }
+  if (e.key === 't' || e.key === 'T') setThrottleUI(input.throttle > 0.5 ? 0 : 1);
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
 });
 window.addEventListener('keyup', (e) => { keys[e.key] = false; });
@@ -754,7 +904,11 @@ function keySteer() {
 }
 
 function readInputs(s, targetPhys) {
-  const base = { throttle: input.throttle, tvc: input.tvc };
+  const base = {
+    throttle: mech.phase === 'ready' ? input.throttle : 0,
+    brake: mech.phase !== 'ready',
+    tvc: input.tvc,
+  };
   let yaw = 0;
   if (keys['q'] || keys['Q']) yaw -= 1;
   if (keys['e'] || keys['E']) yaw += 1;
@@ -785,6 +939,7 @@ const els = {
   tvcs: el('tvcs'), status: el('status'), mode: el('mode'),
   ias: el('ias'), tas: el('tas'), mach: el('mach'), vs: el('vs'), gload: el('gload'),
   rates: el('rates'), rpm: el('rpm'), ab: el('ab'), fuel: el('fuel'), rolltot: el('rolltot'),
+  canopy: el('canopy'), gunAmmo: el('gunAmmo'),
 };
 function updateHud(T) {
   els.ias.textContent = (T.iasKmh || 0).toFixed(0);
@@ -805,10 +960,109 @@ function updateHud(T) {
   els.fuel.textContent = Math.round(T.fuel || 0);
   els.noz.textContent = T.nozzlePitchDeg.toFixed(0);
   els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
-  if (T.alphaDeg > 34) { els.status.textContent = 'استال / مانور بالا'; els.status.className = 'warn'; }
-  else if (T.overG) { els.status.textContent = 'بار بالا (G)'; els.status.className = 'warn'; }
-  else { els.status.textContent = input.mode === 'maneuver' ? 'حالت مانور' : 'پرواز عادی'; els.status.className = 'ok'; }
+  let statusText, statusClass = 'ok';
+  if (mech.phase === 'parked') statusText = 'روی باند — کاکپیت باز';
+  else if (mech.phase === 'closing') statusText = 'بسته شدن کاکپیت…';
+  else if (T.onGround) statusText = Math.hypot(model.vel[0], model.vel[1], model.vel[2]) < 2 ? 'روی باند — آماده حرکت' : 'روی باند — در حال حرکت';
+  else if (T.alt < 3 && Math.hypot(model.vel[0], model.vel[1], model.vel[2]) < 2) statusText = 'روی باند — آماده حرکت';
+  else if (T.alphaDeg > 34) { statusText = 'استال / مانور بالا'; statusClass = 'warn'; }
+  else if (T.overG) { statusText = 'بار بالا (G)'; statusClass = 'warn'; }
+  else statusText = input.mode === 'maneuver' ? 'حالت مانور' : 'پرواز عادی';
+  els.status.textContent = statusText; els.status.className = statusClass;
+  els.canopy.textContent = mech.phase === 'parked' ? 'باز' : (mech.phase === 'closing' ? 'در حال بسته شدن' : 'بسته');
   els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.normal;
+}
+
+// --- 30 mm gun (GSh-30-1 class: 30 mm, 150 rounds, single barrel) ---------------
+// Rounds are simple ballistic tracers in the physics world; each shot also gives a
+// small recoil impulse to the aircraft.  The gun is in the right wing root.
+const GUN = {
+  max: 150, ammo: 150,
+  rpm: 1500,                 // rounds per minute while the trigger is held
+  mv: 860,                   // muzzle velocity (m/s)
+  massRound: 0.39,           // projectile mass (kg)
+  dispersion: 0.004,         // rad
+  life: 3.0,                 // s
+  tracerLen: 16,             // m
+  t: 0, bullets: [], flash: 0,
+};
+const MUZZLE_BODY = [3.0, 1.15, -0.15];   // physics body frame (x fwd, y right, z down)
+const MAX_TRACERS = 200;
+const tracerPos = new Float32Array(MAX_TRACERS * 6);
+const tracerGeo = new THREE.BufferGeometry();
+tracerGeo.setAttribute('position', new THREE.BufferAttribute(tracerPos, 3));
+tracerGeo.setDrawRange(0, 0);
+const tracers = new THREE.LineSegments(tracerGeo, new THREE.LineBasicMaterial({
+  color: 0xffc46a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+}));
+tracers.frustumCulled = false;
+scene.add(tracers);
+let muzzle = null;
+function setupMuzzleFlash() {
+  const tex = flameGlowTexture();
+  muzzle = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, color: 0xffd27a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.95,
+  }));
+  // physics body [3.0, 1.15, -0.15] -> planeGroup local (-y, -z, x)
+  muzzle.position.set(-MUZZLE_BODY[1], -MUZZLE_BODY[2], MUZZLE_BODY[0]);
+  muzzle.scale.set(1.2, 1.2, 1); muzzle.visible = false; muzzle.renderOrder = 7;
+  planeGroup.add(muzzle);
+}
+function resetGun() {
+  GUN.ammo = GUN.max; GUN.t = 0; GUN.flash = 0; GUN.bullets.length = 0;
+  tracerGeo.setDrawRange(0, 0);
+  if (muzzle) muzzle.visible = false;
+  if (els.gunAmmo) els.gunAmmo.textContent = GUN.ammo;
+}
+function updateGun(dt) {
+  const trig = (gunHeld || keys['f'] || keys['F'] || keys[' ']) && canFireGun() && GUN.ammo > 0;
+  input.firing = trig;
+  const interval = 60 / GUN.rpm;
+  GUN.t += dt;
+  if (trig) {
+    while (GUN.t >= interval && GUN.ammo > 0) {
+      GUN.t -= interval; GUN.ammo--;
+      const q = model.q;
+      const mb = qrot(q, MUZZLE_BODY);
+      const f = qrot(q, [1, 0, 0]);
+      const sp = GUN.dispersion * GUN.mv;
+      const dv = qrot(q, [GUN.mv, (Math.random() - 0.5) * sp, (Math.random() - 0.5) * sp]);
+      GUN.bullets.push({
+        p: [model.pos[0] + mb[0], model.pos[1] + mb[1], model.pos[2] + mb[2]],
+        v: [model.vel[0] + dv[0], model.vel[1] + dv[1], model.vel[2] + dv[2]],
+        life: GUN.life,
+      });
+      GUN.flash = 0.045;
+      const impulse = GUN.massRound * GUN.mv / Math.max(model.mass, 1000);
+      model.vel[0] -= f[0] * impulse; model.vel[1] -= f[1] * impulse; model.vel[2] -= f[2] * impulse;
+    }
+  } else if (GUN.t > interval) GUN.t = interval;
+  // Ballistic update (gravity, no drag: short tracer life)
+  for (let i = GUN.bullets.length - 1; i >= 0; i--) {
+    const b = GUN.bullets[i];
+    b.v[2] += CONST.g * dt;
+    b.p[0] += b.v[0] * dt; b.p[1] += b.v[1] * dt; b.p[2] += b.v[2] * dt;
+    b.life -= dt;
+    if (b.life <= 0 || b.p[2] > -(model.groundAlt || 0)) GUN.bullets.splice(i, 1);
+  }
+  let n = 0;
+  for (const b of GUN.bullets) {
+    if (n >= MAX_TRACERS) break;
+    const spd = Math.hypot(b.v[0], b.v[1], b.v[2]) || 1;
+    const k = GUN.tracerLen / spd;
+    const o = n * 6;
+    tracerPos[o] = -b.p[1]; tracerPos[o + 1] = -b.p[2]; tracerPos[o + 2] = b.p[0];
+    tracerPos[o + 3] = -(b.p[1] - b.v[1] * k); tracerPos[o + 4] = -(b.p[2] - b.v[2] * k); tracerPos[o + 5] = b.p[0] - b.v[0] * k;
+    n++;
+  }
+  tracerGeo.setDrawRange(0, n * 2);
+  tracerGeo.attributes.position.needsUpdate = true;
+  GUN.flash = Math.max(0, GUN.flash - dt);
+  if (muzzle) {
+    muzzle.visible = GUN.flash > 0 && Math.random() > 0.2;
+    if (muzzle.visible) { const s = 1.0 + Math.random() * 0.9; muzzle.scale.set(s, s, 1); }
+  }
+  els.gunAmmo.textContent = GUN.ammo;
 }
 
 // --- 3D helpers ---
@@ -1004,6 +1258,18 @@ const perf = { fps: 0, frameMs: 0, stepMs: 0, stepsPerFrame: 0, physFrameMs: 0,
   frames: 0, frameAcc: 0, physAcc: 0, stepAcc: 0, stepCount: 0, t0: performance.now() };
 const perfEls = { fps: el('perfFps'), frame: el('perfFrame'), step: el('perfStep') };
 
+function updateMechanism(dt) {
+  if (mech.phase === 'parked') {
+    mech.canopy = 1;
+    if (input.throttle > 0.02) mech.phase = 'closing';
+  } else if (mech.phase === 'closing') {
+    mech.canopy = Math.max(0, mech.canopy - dt / CANOPY_TIME);
+    if (mech.canopy <= 0) { mech.canopy = 0; mech.phase = 'ready'; }
+  }
+  if (canopyAnim.pivot) canopyAnim.pivot.rotation.x = -canopyAnim.openAngle * mech.canopy;
+}
+const _toAim = [0, 0, 0];
+
 function frame(now) {
   requestAnimationFrame(frame);
   const rawDt = Math.max(0, (now - lastT) / 1000);
@@ -1036,7 +1302,20 @@ function frame(now) {
     const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
     if (dp > Math.cos(2 * DEG)) aim.p = f;
   }
-  const inp = readInputs(s, aim.p);
+  updateMechanism(dt);
+  // Take-off assist in normal flight: once the canopy is closed, the brakes are off
+  // and the fighter is rolling fast enough, the nose lifts gently by itself (~10 deg)
+  // until the wheels leave the ground.  Maneuver mode stays fully manual.
+  let aimTarget = aim.p;
+  if (mech.phase === 'ready' && model.onGround && input.mode === 'normal' && !(s.sx || s.sy) && !dragging) {
+    const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+    if (V > 55) {
+      _toAim[0] = aim.p[0]; _toAim[1] = aim.p[1]; _toAim[2] = aim.p[2];
+      rotAxisP(_toAim, [0, 1, 0], 10 * DEG);
+      aimTarget = _toAim;
+    }
+  }
+  const inp = readInputs(s, aimTarget);
   acc += dt;
   let steps = 0;
   const tPhys = performance.now();
@@ -1047,6 +1326,7 @@ function frame(now) {
   }
   const physMs = performance.now() - tPhys;
   if (steps === 16) acc = 0;
+  updateGun(dt);
   const T = model.telemetry();
   updatePlaneTransform();
   placeCamera();
@@ -1080,7 +1360,9 @@ window.__sim3d = {
   model, camera, planeGroup, scene, input, steer, STEER, pursuitRates, keySteer, readInputs,
   stick, nose, centerStick, aim, aimFromPixel, rotateAim, projectDir, toThree, toPhysics,
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
-  NOZ, noz, flames,
+  renderer,
+  NOZ, noz, flames, mech, GUN, canopyAnim, tracers, resetToPark, setThrottleUI, updateGun,
+  SHELTERS,
 };
 </script>
 </body>
