@@ -115,7 +115,9 @@
   جنگنده به سمتی می‌رود که دایره آخرین بار کشیده شد و آنجا صاف و مستقیم می‌ماند.<br>
   برای گردش پیوسته، انگشت را با دایره بکش؛ دکمه‌ها/فلش‌ها هم جهت هدف را می‌چرخانند.<br>
   دوربین در اوج، شیرجه، عمودی و لوپ هم کامل پشت جنگنده می‌ماند.<br>
-  دکمهٔ حالت: مربی ← واقع‌گرایانه ← شبیه‌ساز (مانور آزاد).<br>
+  دکمهٔ حالت: پرواز عادی (کمک کنترل) ← حالت مانور (کنترل دستی).<br>
+  در حالت مانور، انگشت را روی صفحه بکش: بالا/پایین = پیچ، چپ/راست = رول. با رها کردن انگشت، فرمان به مرکز برمی‌گردد.<br>
+  کبرا: حالت مانور + گاز کامل + TVC روشن، سرعت را حدود ۴۰۰ تا ۶۰۰ km/h نگه دار، بعد انگشت را بالا نگه دار و نزدیک AoA ۱۰۰° رها کن. در سرعت بالاتر دماغه به‌جای کبرا لوپ می‌زند. دکمه‌ها/فلش‌ها هم فرمان پیچ و رول می‌دهند.<br>
   گاز بالای ۸۰٪ پس‌سوز را روشن می‌کند و شعلهٔ موتور دیده می‌شود. با TVC روشن، نازل‌ها همراه فرمان خم می‌شوند.<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
@@ -551,8 +553,19 @@ const input = {
   touch: { active: false, id: null, x: 0, y: 0, lastDrag: 0 },
   dp: { up: false, down: false, left: false, right: false },
   throttle: 1.0, tvc: false, mode: 'normal',
+  // Manual stick deflection for maneuver mode (x right, y up). Touch drag and the
+  // dpad/arrow keys both feed it; it returns to zero when the finger is released.
+  manual: { x: 0, y: 0 },
 };
 const steer = { sx: 0, sy: 0 };
+const MAN_STICK_RADIUS = () => Math.min(window.innerWidth, window.innerHeight) * 0.22;
+function resetManual() {
+  input.manual.x = 0; input.manual.y = 0;
+  if (input.mode === 'maneuver') {
+    stick.x = window.innerWidth / 2; stick.y = window.innerHeight / 2;
+    stickEl.style.transform = `translate(${stick.x}px, ${stick.y}px)`;
+  }
+}
 const STICK_PAD = 30;
 const stick = { x: 0, y: 0 };                 // circle position in screen pixels
 const aim = { p: [1, 0, 0], init: false };    // aim target direction, physics world (x north, y east, z down)
@@ -590,6 +603,8 @@ const MODE_HUD = { normal: 'پرواز عادی (کمک کنترل)', maneuver: 
 function cycleMode() {
   const i = MODE_ORDER.indexOf(input.mode);
   input.mode = MODE_ORDER[(i + 1) % MODE_ORDER.length];
+  input.touch.active = false; input.touch.id = null;
+  resetManual();
   refreshMode();
 }
 function clampScreen(x, y) {
@@ -603,7 +618,9 @@ cv.addEventListener('pointerdown', (e) => {
   // (so a single tap leaves the circle untouched).
   input.touch.active = true; input.touch.id = e.pointerId;
   input.touch.x = e.clientX; input.touch.y = e.clientY;
+  input.touch.startX = e.clientX; input.touch.startY = e.clientY;
   input.touch.lastDrag = performance.now();
+  if (input.mode === 'maneuver') resetManual();
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
 });
 cv.addEventListener('pointermove', (e) => {
@@ -613,6 +630,18 @@ cv.addEventListener('pointermove', (e) => {
   // world direction under the circle becomes the new aim target.
   const dx = e.clientX - input.touch.x, dy = e.clientY - input.touch.y;
   input.touch.x = e.clientX; input.touch.y = e.clientY;
+  if (input.mode === 'maneuver') {
+    // Virtual stick: motion of the finger from where it touched down becomes
+    // pitch (up/down) and roll (left/right) deflection. Release returns to centre.
+    const R = Math.max(MAN_STICK_RADIUS(), 60);
+    let mx = (e.clientX - input.touch.startX) / R;
+    let my = (input.touch.startY - e.clientY) / R;
+    const mag = Math.hypot(mx, my);
+    if (mag > 1) { mx /= mag; my /= mag; }
+    input.manual.x = mx; input.manual.y = my;
+    input.touch.lastDrag = performance.now();
+    return;
+  }
   const p = clampScreen(stick.x + dx, stick.y + dy);
   stick.x = p[0]; stick.y = p[1];
   stickEl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
@@ -622,6 +651,7 @@ cv.addEventListener('pointermove', (e) => {
 function endTouch(e) {
   if (e && input.touch.active && e.pointerId !== undefined && e.pointerId !== input.touch.id) return;
   input.touch.active = false; input.touch.id = null;
+  resetManual();
 }
 cv.addEventListener('pointerup', endTouch);
 cv.addEventListener('pointercancel', endTouch);
@@ -661,7 +691,7 @@ modeBtn.onclick = cycleMode;
 let camInit = false;
 document.getElementById('resetBtn').onclick = () => {
   model.reset(); model.setFuel(START_FUEL); endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
-  centerStick();
+  centerStick(); resetManual();
   setThrottleUI(1.0);
 };
 
@@ -931,6 +961,20 @@ function projectDir(dirThree, out) {
 }
 function updateAimAndRing() {
   const w = window.innerWidth, h = window.innerHeight;
+  if (input.mode === 'maneuver') {
+    // Circle is a self-centring stick; red ring still shows where the nose points.
+    const R = MAN_STICK_RADIUS();
+    stick.x = w / 2 + input.manual.x * R;
+    stick.y = h / 2 - input.manual.y * R;
+    stickEl.style.transform = `translate(${stick.x.toFixed(1)}px, ${stick.y.toFixed(1)}px)`;
+    stickEl.style.display = 'block';
+    projectDir(vFwd, _scrNose);
+    nose.x = clamp(_scrNose.x, 18, w - 18); nose.y = clamp(_scrNose.y, 18, h - 18);
+    nose.visible = Math.hypot(nose.x - w / 2, nose.y - h / 2) >= 12;
+    noseEl.style.display = nose.visible ? 'block' : 'none';
+    if (nose.visible) noseEl.style.transform = `translate(${nose.x.toFixed(1)}px, ${nose.y.toFixed(1)}px)`;
+    return;
+  }
   // Circle: at the projected aim direction, kept inside the screen margin.
   projectDir(toThree(aim.p, _dirThree), _scrAim);
   const c = clampScreen(_scrAim.x, _scrAim.y);
@@ -966,7 +1010,15 @@ function frame(now) {
   let dt = rawDt;
   lastT = now;
   if (dt > 0.1) dt = 0.1;
-  const s = keySteer();
+  const ks = keySteer();
+  let sxIn = ks.sx, syIn = ks.sy;
+  if (input.mode === 'maneuver') {
+    sxIn = clamp(sxIn + input.manual.x, -1, 1);
+    syIn = clamp(syIn + input.manual.y, -1, 1);
+    const mag = Math.hypot(sxIn, syIn);
+    if (mag > 1) { sxIn /= mag; syIn /= mag; }
+  }
+  const s = { sx: sxIn, sy: syIn };
   steer.sx = s.sx; steer.sy = s.sy;
   updatePlaneTransform();
   updateCamera(dt);

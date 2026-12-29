@@ -660,6 +660,9 @@ function test19() {
 // --- Run all -----------------------------------------------------------------------
 
 // --- Test 20: Maneuver-mode cobra at 700/900/1100 km/h (manual pitch-up) -----------
+// The pilot model holds full pitch up (as the maneuver-mode stick does), releases
+// near 110 deg AoA (or after 2.5 s if the speed prevents it), lets the nose fall
+// with neutral controls, then recovers with a small forward input and releases.
 function test20() {
   const speeds = [700, 900, 1100];
   const minPeak = { 700: 100, 900: 60, 1100: 20 };
@@ -668,12 +671,24 @@ function test20() {
   for (const kmh of speeds) {
     const m = init({ V: kmh / 3.6, alt: 3000, fuel: 7000, spool: 1.0, throttle: 1.0 });
     const rec = new Rec(m, '20_maneuver_' + kmh, 0.1);
-    let peak = 0, tPeak = 0, maxPitchRate = 0, t = 0;
-    for (let i = 0; i < 5 * 120; i++) {
+    let peak = 0, tPeak = 0, maxPitchRate = 0, maxG = 0, t = 0;
+    let phase = 'hold', tPhase = 0;
+    for (let i = 0; i < 7 * 120; i++) {
       const T = m.telemetry();
-      let pitch = (t < 2.5) ? 1 : (t < 3.5 ? 0 : -0.4);
+      let pitch = 0;
+      if (phase === 'hold') {
+        pitch = 1;
+        if (T.alphaDeg >= 110 || t - tPhase >= 2.5) { phase = 'neutral'; tPhase = t; }
+      } else if (phase === 'neutral') {
+        pitch = 0;
+        if (t - tPhase >= 0.4) { phase = 'recover'; tPhase = t; }
+      } else if (phase === 'recover') {
+        pitch = -0.35;
+        if (T.alphaDeg < 12 || t - tPhase >= 2.5) { phase = 'done'; tPhase = t; }
+      } else pitch = 0;
       if (T.alphaDeg > peak) { peak = T.alphaDeg; tPeak = t; }
       maxPitchRate = Math.max(maxPitchRate, Math.abs(T.pitchRateDeg));
+      maxG = Math.max(maxG, T.gForce);
       m.step(1 / 120, { pitch, roll: 0, yaw: 0, throttle: 1, tvc: true });
       rec.maybe(t); t += 1 / 120;
     }
@@ -684,11 +699,12 @@ function test20() {
       [{ label: 'AoA (deg)', ys: rows.map(r => r.aoaDeg), color: '#ff8a6a' },
        { label: 'Pitch (deg)', ys: rows.map(r => r.pitchDeg), color: '#6fb4e8' },
        { label: 'TAS (km/h)', ys: rows.map(r => r.tasKmh), color: '#f2d24a' },
-       { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' }]);
+       { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' },
+       { label: 'G load', ys: rows.map(r => r.gForce), color: '#f08a6a' }]);
     const ok = peak >= minPeak[kmh] && T.alphaDeg < 25 && Number.isFinite(T.alphaDeg)
       && Math.abs(quatNorm(m.q) - 1) < 1e-6 && finiteTelemetry(T);
     allOk = allOk && ok;
-    summary.push({ kmh, peak: +peak.toFixed(1), tPeak: +tPeak.toFixed(2), finalAoA: +T.alphaDeg.toFixed(1), maxPitchRate: +maxPitchRate.toFixed(1), finalTas: +T.tasKmh.toFixed(0) });
+    summary.push({ kmh, peak: +peak.toFixed(1), tPeak: +tPeak.toFixed(2), finalAoA: +T.alphaDeg.toFixed(1), maxPitchRate: +maxPitchRate.toFixed(1), maxG: +maxG.toFixed(2), finalTas: +T.tasKmh.toFixed(0), finalQ: T.q });
   }
   const ok = allOk;
   recordResult('20-maneuver', 'مانور کبرا در حالت مانور (700/900/1100 km/h)', ok,

@@ -1,6 +1,6 @@
 # Su-35S Physics Test Results
 
-Generated: 2026-12-29T07:46:54.966Z
+Generated: 2026-12-29T11:54:08.242Z
 
 Passed: **20/20**
 
@@ -23,8 +23,8 @@ Passed: **20/20**
 | 15-maneuvers | Immelmann و Split-S (توالی ورودی‌های فیزیکی) | PASS | Immelmann: alt 4166 m, heading 177° (dot -1.00) / Split-S: alt 3673 m, heading 180° (dot -1.00) |
 | 16-components | مدل آیرودینامیکی جزء‌به‌جزء (بال چپ/راست، بدنه، دم افقی/عمودی) | PASS | CL_L 0.702, CL_R -0.158, fus 0.136, htail -0.440, vtail CY -0.395 / sums: lift 0.580 vs CL 0.579, drag 0.052 vs CD 0.052 |
 | 17-spin | ورود به Spin، ادامه در حالت خنثی و بازیابی با کنترل خلاف جهت | PASS | spin: maxAoA 66.5°, max yaw 36.4°/s, max roll 63.7°/s, alt loss 119 m / neutral 1.5s: yaw 31.8→39.1°/s, rotation 55.7° / recovery: rudder held 1.07s (yaw -0.3°/s then centred), reverse rotation 0.0°, final AoA 1.5°, yaw rate 3.7°/s |
-| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0086 ms/step, 116594 steps/s, 1.03 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.112 ms / heap Δ -0.74 MB (VM, not Galaxy A06) |
+| 18-mobile-perf | عملکرد موبایل: هزینهٔ CPU فیزیک و حلقهٔ 10 fps | PASS | 0.0043 ms/step, 233995 steps/s, 0.51 ms CPU per 1 s sim / 10 fps frame (12 substeps): 0.064 ms / heap Δ -0.68 MB (VM, not Galaxy A06) |
 | 19-quaternion | پایداری Quaternion در چرخش‌های پیوسته و ترکیبی | PASS | norm dev 0.000000000, max step jump 1.65°, NaN: false, finite telemetry: true |
-| 20-maneuver | مانور کبرا در حالت مانور (700/900/1100 km/h) | PASS | 700km/h peak 180deg@2.77s, final 15.8deg, pitchRate 132.4deg/s / 900km/h peak 92deg@3.03s, final 9.1deg, pitchRate 101deg/s / 1100km/h peak 28.7deg@2.57s, final 9.2deg, pitchRate 56.8deg/s |
+| 20-maneuver | مانور کبرا در حالت مانور (700/900/1100 km/h) | PASS | 700km/h peak 157.2deg@2.67s, final 3.4deg, pitchRate 149.7deg/s / 900km/h peak 93deg@3.02s, final 2.7deg, pitchRate 122.3deg/s / 1100km/h peak 28.7deg@2.58s, final 1.3deg, pitchRate 56.8deg/s |
 
 Data files: `tests/data/*.csv` and charts: `tests/charts/*.svg`.

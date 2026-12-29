@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T07:46:54.966Z",
+  "generatedAt": "2026-12-29T11:54:08.242Z",
   "model": "Su-35S 6-DOF rigid body (sim/physics.js)",
   "physicsStep": "1/120 s fixed + internal substepping (max 12)",
   "total": 20,
@@ -590,17 +590,17 @@
       "pass": true,
       "metrics": {
         "steps": 5000,
-        "avgMsPerStep": 0.008576771400000007,
-        "stepsPerSec": 116593.99013479584,
-        "physicsCpuMsPerSimSec": 1.0292125680000008,
-        "msPer10fpsFrame": 0.11173649504950511,
+        "avgMsPerStep": 0.004273588399999994,
+        "stepsPerSec": 233995.39366027887,
+        "physicsCpuMsPerSimSec": 0.5128306079999992,
+        "msPer10fpsFrame": 0.06431873267326797,
         "substepsAt10fps": 12,
-        "heapDeltaMB": -0.7378692626953125,
+        "heapDeltaMB": -0.677032470703125,
         "lowFpsFinite": true,
         "lowFpsTas": 883.4528846033235,
         "lowFpsAlt": 2555.0264474320907
       },
-      "notes": "0.0086 ms/step, 116594 steps/s, 1.03 ms CPU per 1 s sim | 10 fps frame (12 substeps): 0.112 ms | heap Δ -0.74 MB (VM, not Galaxy A06)"
+      "notes": "0.0043 ms/step, 233995 steps/s, 0.51 ms CPU per 1 s sim | 10 fps frame (12 substeps): 0.064 ms | heap Δ -0.68 MB (VM, not Galaxy A06)"
     },
     {
       "name": "19-quaternion",
@@ -631,31 +631,52 @@
         "cases": [
           {
             "kmh": 700,
-            "peak": 180,
-            "tPeak": 2.77,
-            "finalAoA": 15.8,
-            "maxPitchRate": 132.4,
-            "finalTas": 451
+            "peak": 157.2,
+            "tPeak": 2.67,
+            "finalAoA": 3.4,
+            "maxPitchRate": 149.7,
+            "maxG": 8.09,
+            "finalTas": 512,
+            "finalQ": [
+              0.9894758722839574,
+              0.1403238226948994,
+              0.02307448817492615,
+              0.02672622209848317
+            ]
           },
           {
             "kmh": 900,
-            "peak": 92,
-            "tPeak": 3.03,
-            "finalAoA": 9.1,
-            "maxPitchRate": 101,
-            "finalTas": 496
+            "peak": 93,
+            "tPeak": 3.02,
+            "finalAoA": 2.7,
+            "maxPitchRate": 122.3,
+            "maxG": 12.25,
+            "finalTas": 524,
+            "finalQ": [
+              0.9072011620161582,
+              -0.01787034228960127,
+              0.42029568943802986,
+              0.004270356284466265
+            ]
           },
           {
             "kmh": 1100,
             "peak": 28.7,
-            "tPeak": 2.57,
-            "finalAoA": 9.2,
+            "tPeak": 2.58,
+            "finalAoA": 1.3,
             "maxPitchRate": 56.8,
-            "finalTas": 834
+            "maxG": 16.21,
+            "finalTas": 825,
+            "finalQ": [
+              0.7167561999378623,
+              -0.00017179708744019125,
+              0.6973238251867686,
+              0.00005624312205672955
+            ]
           }
         ]
       },
-      "notes": "700km/h peak 180deg@2.77s, final 15.8deg, pitchRate 132.4deg/s | 900km/h peak 92deg@3.03s, final 9.1deg, pitchRate 101deg/s | 1100km/h peak 28.7deg@2.57s, final 9.2deg, pitchRate 56.8deg/s"
+      "notes": "700km/h peak 157.2deg@2.67s, final 3.4deg, pitchRate 149.7deg/s | 900km/h peak 93deg@3.02s, final 2.7deg, pitchRate 122.3deg/s | 1100km/h peak 28.7deg@2.58s, final 1.3deg, pitchRate 56.8deg/s"
     }
   ]
 }
