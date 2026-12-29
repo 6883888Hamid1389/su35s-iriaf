@@ -19,7 +19,8 @@ public / manufacturer-level figures. This is **not** a proprietary War Thunder d
 | Dry / AB SFC | 2.2e-5 / 5.8e-5 kg/(N·s) | EST | Typical fighter turbofan range. Low–medium confidence. |
 | TVC max deflection / slew | 15° / 60°/s | EST | Su-35 TVC is public; exact limits are estimates. Low–medium confidence. |
 | Afterburner throttle / spool thresholds (`abThrottle`, `abSpool`) | 0.80 / 0.75 | EST | Afterburner lights above 80% throttle (`abBlend` 0 at 0.80, 0.10 at 0.85, 0.30 at 0.90, 1.0 at 1.0) once the engine is spooled; changed from 0.88 / 0.85 on request. Low confidence. |
-| `Cm_de`, `Cm_q`, `Cm_alpha`, `Cm_post` | 1.30, -50, -0.45, -0.01 | EST | Tuned to give ~20°/s sustainable pitch, ~7–8 G loops, and a controllable Cobra with TVC. Low confidence. |
+| `Cm_de`, `Cm_q`, `Cm_alpha`, `Cm_post` | 1.30, -32, -0.45, -0.01 | EST | Tuned to give ~20°/s sustainable pitch, ~7–8 G loops, and a controllable Cobra with TVC. Low confidence. |
+| `Cm_deHigh` | 2.00 | EST | Extra elevator authority blended in above ~430–660 km/h; lets full pitch-up reach 100°+ AoA in ~1.2–1.5 s at 700–1100 km/h. Low-speed stall/spin keeps `Cm_de`. |
 | `Cl_da`, `Cl_p`, `Cl_beta` | 0.36, -1.0, -0.09 | EST | Tuned to public Su-27/Su-35 roll rate: Su-27 manual max ~180°/s at ~700 km/h clean (quoted on DCS forum); model gives 184°/s peak at 755 km/h, 1500 m, 23 t (test 11: 159–172°/s at 0.5 s; test 05: 360° in 2.30 s, 3 rolls in 6.41 s). Low–medium confidence. |
 | `Cn_dr`, `Cn_r`, `Cn_beta` | 0.09, -0.9, 0.32 | EST | Generic fighter weathercock/damping values. Low confidence. |
 | `deltaMax`, surface rate | 25° / 2.4 s⁻¹ | EST | Actuator/limit estimate. Low confidence. |

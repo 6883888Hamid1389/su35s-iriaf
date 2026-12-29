@@ -671,11 +671,12 @@ function test20() {
   for (const kmh of speeds) {
     const m = init({ V: kmh / 3.6, alt: 3000, fuel: 7000, spool: 1.0, throttle: 1.0 });
     const rec = new Rec(m, '20_maneuver_' + kmh, 0.1);
-    let peak = 0, tPeak = 0, maxPitchRate = 0, maxG = 0, t = 0;
+    let peak = 0, tPeak = 0, maxPitchRate = 0, maxG = 0, t = 0, t100 = null;
     let phase = 'hold', tPhase = 0;
     for (let i = 0; i < 7 * 120; i++) {
       const T = m.telemetry();
       let pitch = 0;
+      if (t100 === null && T.alphaDeg >= 100) t100 = t;
       if (phase === 'hold') {
         pitch = 1;
         if (T.alphaDeg >= 110 || t - tPhase >= 2.5) { phase = 'neutral'; tPhase = t; }
@@ -701,15 +702,15 @@ function test20() {
        { label: 'TAS (km/h)', ys: rows.map(r => r.tasKmh), color: '#f2d24a' },
        { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' },
        { label: 'G load', ys: rows.map(r => r.gForce), color: '#f08a6a' }]);
-    const ok = peak >= minPeak[kmh] && T.alphaDeg < 25 && Number.isFinite(T.alphaDeg)
+    const ok = peak >= minPeak[kmh] && t100 !== null && t100 <= 1.6 && T.alphaDeg < 25 && Number.isFinite(T.alphaDeg)
       && Math.abs(quatNorm(m.q) - 1) < 1e-6 && finiteTelemetry(T);
     allOk = allOk && ok;
-    summary.push({ kmh, peak: +peak.toFixed(1), tPeak: +tPeak.toFixed(2), finalAoA: +T.alphaDeg.toFixed(1), maxPitchRate: +maxPitchRate.toFixed(1), maxG: +maxG.toFixed(2), finalTas: +T.tasKmh.toFixed(0), finalQ: T.q });
+    summary.push({ kmh, peak: +peak.toFixed(1), tPeak: +tPeak.toFixed(2), t100: t100 === null ? null : +t100.toFixed(2), finalAoA: +T.alphaDeg.toFixed(1), maxPitchRate: +maxPitchRate.toFixed(1), maxG: +maxG.toFixed(2), finalTas: +T.tasKmh.toFixed(0), finalQ: T.q });
   }
   const ok = allOk;
   recordResult('20-maneuver', 'مانور کبرا در حالت مانور (700/900/1100 km/h)', ok,
     { cases: summary },
-    summary.map(s => s.kmh + 'km/h peak ' + s.peak + 'deg@' + s.tPeak + 's, final ' + s.finalAoA + 'deg, pitchRate ' + s.maxPitchRate + 'deg/s').join(' | '));
+    summary.map(s => s.kmh + 'km/h AoA100@' + s.t100 + 's, peak ' + s.peak + 'deg@' + s.tPeak + 's, final ' + s.finalAoA + 'deg, pitchRate ' + s.maxPitchRate + 'deg/s').join(' | '));
   return ok;
 }
 

@@ -123,7 +123,11 @@ export const CONST = {
   Cm_alpha: -0.45,
   Cm_post: -0.01,
   Cm0: 0.020,            // small positive zero-alpha moment (trim near ~2.5 deg)
+  // Pitch authority: base value for low speed / spin; Cm_deHigh applies above
+  // ~500-660 km/h so a manual full pitch-up in maneuver mode reaches high AoA
+  // (100+ deg) on the first pull at 700-1100 km/h.  Low-speed stall/spin stays mild.
   Cm_de: 1.30,
+  Cm_deHigh: 2.0,
   Cm_q: -32,
   Cm_qDeep: -12,
   Cl_da: 0.36,           // aileron roll authority: tuned to Su-27/35 manual max roll rate ~180°/s at ~700 km/h clean
@@ -229,6 +233,8 @@ export class FlightModel {
     const qS = qbar * C.S;
     const qSc = qS * C.c;
     const qSb = qS * C.b;
+    // Elevator authority grows at high speed (EST tuning for manual high-AoA entry).
+    const cmdeEff = C.Cm_de + (C.Cm_deHigh - C.Cm_de) * smoothstep(120, 185, V);
     const vhat = V > 1 ? [vb[0] / V, vb[1] / V, vb[2] / V] : [1, 0, 0];
     const ph = this.omega[0], qh = this.omega[1], rh = this.omega[2];
 
@@ -290,7 +296,7 @@ export class FlightModel {
         : sgn * (C.Cm_alpha * C.alphaStallDeg * Math.PI / 180 + C.Cm_post * (Math.abs(alpha) - C.alphaStallDeg * Math.PI / 180)));
       const qScale = C.c / (2 * Math.max(V, 10));
       const yScale = C.b / (2 * Math.max(V, 10));
-      const dP = qSc * C.Cm_de * eff * C.deltaMax;
+      const dP = qSc * cmdeEff * eff * C.deltaMax;
       const dR = qSb * C.Cl_da * eff * C.deltaMax;
       const dY = qSb * C.Cn_dr * eff * C.deltaMax;
       if (dP > 10) {
@@ -338,7 +344,7 @@ export class FlightModel {
     const CmBase = C.Cm0 + (alphaDeg <= C.alphaStallDeg
       ? C.Cm_alpha * alpha
       : sgn * (C.Cm_alpha * C.alphaStallDeg * Math.PI / 180 + C.Cm_post * (Math.abs(alpha) - C.alphaStallDeg * Math.PI / 180)));
-    const Cm = CmBase + C.Cm_de * pitch * eff * C.deltaMax + CmqEff * dampEff * qh * qScale;
+    const Cm = CmBase + cmdeEff * pitch * eff * C.deltaMax + CmqEff * dampEff * qh * qScale;
     const Cl = C.Cl_beta * beta + C.Cl_da * roll * eff * C.deltaMax + C.Cl_p * dampEff * (1 - 0.35 * spinOver) * ph * yScale + C.Cl_r * dampEff * rh * yScale;
     const Cn = C.Cn_beta * beta * finBlank + C.Cn_dr * yaw * eff * C.deltaMax + C.Cn_r * dampEff * (1 - 0.55 * spinOver) * finBlank * rh * yScale + C.Cn_p * dampEff * ph * yScale;
     const tauDesired = [qSb * Cl, qSc * Cm, qSb * Cn];
@@ -349,7 +355,7 @@ export class FlightModel {
     const vBlank = clamp((115 - alphaDeg) / 35, 0.22, 1);
 
     // Horizontal tail: lift from alpha/elevator at x=-xTail; capped at tail stall.
-    const CmStatic = CmBase + C.Cm_de * pitch * eff * C.deltaMax;
+    const CmStatic = CmBase + cmdeEff * pitch * eff * C.deltaMax;
     const CLt = clamp(-CmStatic / hVol, -C.hTailCLmax, C.hTailCLmax) * hBlank;
     const CLwf = CL - (C.St / C.S) * CLt; // wing + fuselage lift budget (keeps total lift = CL)
     const CLwingTotal = 0.80 * CLwf;
