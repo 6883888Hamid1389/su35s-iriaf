@@ -112,7 +112,7 @@ export const CONST = {
   sfcDry: 2.2e-5,        // [EST] kg/(N s), ~0.78 lb/lbf/hr
   sfcAB: 5.8e-5,         // [EST] kg/(N s), ~2.05 lb/lbf/hr
   idleRpm: 60,           // [EST] N2 % at idle
-  maxNozzle: 15 * Math.PI / 180, // [EST] max TVC deflection
+  maxNozzle: 20 * Math.PI / 180, // [EST] max TVC deflection
   nozzleRate: 60 * Math.PI / 180, // [EST] nozzle slew rate
 
   // Aerodynamic coefficients [EST, generic fighter / tuned]
@@ -278,7 +278,7 @@ export class FlightModel {
       const rt = inp.rates;
       const effBase = clamp((150 - alphaDeg) / 100, 0.30, 1);
       const dampEff = clamp((120 - alphaDeg) / 85, 0.35, 1);
-      const auth = V <= 170 ? 1 : Math.max(0.32, Math.pow(170 / Math.max(V, 1), 1.5));
+      const auth = V <= 170 ? 1 : Math.max(0.5, Math.pow(170 / Math.max(V, 1), 1.2));
       const machAuth = mach < 0.8 ? 1 : (mach > 1.25 ? 0.75 : 1 + 0.12 * Math.sin((mach - 0.8) / 0.45 * Math.PI));
       const eff = effBase * auth * machAuth;
       // Vertical tail is blanked in stall/spin: weathercock stability and yaw damping fade.
@@ -321,7 +321,7 @@ export class FlightModel {
     // --- Control surface effectiveness (speed, Mach, alpha) ---
     const effBase = clamp((150 - alphaDeg) / 100, 0.30, 1);
     const dampEff = clamp((120 - alphaDeg) / 85, 0.35, 1);
-    const auth = V <= 170 ? 1 : Math.max(0.32, Math.pow(170 / Math.max(V, 1), 1.5));
+    const auth = V <= 170 ? 1 : Math.max(0.5, Math.pow(170 / Math.max(V, 1), 1.2));
     const machAuth = mach < 0.8 ? 1 : (mach > 1.25 ? 0.75 : 1 + 0.12 * Math.sin((mach - 0.8) / 0.45 * Math.PI));
     const eff = effBase * auth * machAuth;
     const finBlank = clamp((50 - alphaDeg) / 30, 0.15, 1);

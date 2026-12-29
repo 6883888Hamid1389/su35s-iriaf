@@ -550,7 +550,7 @@ let acc = 0, lastT = performance.now();
 const input = {
   touch: { active: false, id: null, x: 0, y: 0, lastDrag: 0 },
   dp: { up: false, down: false, left: false, right: false },
-  throttle: 1.0, tvc: false, mode: 'instructor',
+  throttle: 1.0, tvc: false, mode: 'normal',
 };
 const steer = { sx: 0, sy: 0 };
 const STICK_PAD = 30;
@@ -584,9 +584,9 @@ function rotateAim(sx, sy, dt) {
   }
   aim.init = true;
 }
-const MODE_ORDER = ['sim', 'realistic', 'instructor'];
-const MODE_BTN = { sim: 'حالت: شبیه‌ساز', realistic: 'حالت: واقع‌گرایانه', instructor: 'حالت: مربی' };
-const MODE_HUD = { sim: 'شبیه‌ساز (مانور آزاد)', realistic: 'واقع‌گرایانه', instructor: 'مربی (کمک ملایم)' };
+const MODE_ORDER = ['normal', 'maneuver'];
+const MODE_BTN = { normal: 'حالت: پرواز عادی', maneuver: 'حالت: مانور' };
+const MODE_HUD = { normal: 'پرواز عادی (کمک کنترل)', maneuver: 'حالت مانور (کنترل دستی)' };
 function cycleMode() {
   const i = MODE_ORDER.indexOf(input.mode);
   input.mode = MODE_ORDER[(i + 1) % MODE_ORDER.length];
@@ -652,10 +652,10 @@ tvcBtn.onclick = () => { input.tvc = !input.tvc; refreshTvcBtn(); };
 const modeBtn = document.getElementById('modeBtn');
 const modeHud = document.getElementById('mode');
 function refreshMode() {
-  const sim = input.mode === 'sim';
-  modeBtn.textContent = MODE_BTN[input.mode] || MODE_BTN.instructor;
-  modeBtn.classList.toggle('on', sim);
-  modeHud.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
+  const maneuver = input.mode === 'maneuver';
+  modeBtn.textContent = MODE_BTN[input.mode] || MODE_BTN.normal;
+  modeBtn.classList.toggle('on', maneuver);
+  modeHud.textContent = MODE_HUD[input.mode] || MODE_HUD.normal;
 }
 modeBtn.onclick = cycleMode;
 let camInit = false;
@@ -689,7 +689,7 @@ const DEG = Math.PI / 180;
 // sustained turn ~23.8°/s at ~700 km/h and ~21.5°/s at low speed; wiki G limit
 // about -4/+12 G and max G-load 13.7 G at normal takeoff weight.  Real Su-27/35
 // figures: sustained ~22–23°/s, instantaneous ~28.5°/s, roll ~180°/s at ~700 km/h.
-// Mode limits: all modes allow 30° AoA; G caps instructor 12 / realistic 13.7 /
+// Mode limits: normal mode keeps 30 deg AoA assist; maneuver mode allows high AoA via physics.
 // sim 15 G; roll rate 3.3–3.8 rad/s (190–218°/s); pitch rate 0.55–0.70 rad/s.
 // kTurn is the pursuit gain: it must be high enough that a circle at the screen
 // edge commands (and the fighter reaches) its full load factor at corner speed.
@@ -698,9 +698,10 @@ const DEG = Math.PI / 180;
 // that geometry.  Near the screen centre the gain is scaled down (0.3× at zero
 // deflection → 1× at the edge) so small circle offsets stay gentle.
 const STEER = {
-  sim:        { kTurn: 3.3, nMax: 15.0, alphaMax: 30 * DEG, rollMax: 3.8, pitchMax: 0.70, kRoll: 4.8, kRollRate: 2.5, kPitch: 3.0, yawMax: 0.55, kDamp: 0.5 },
-  realistic:  { kTurn: 3.0, nMax: 13.7, alphaMax: 30 * DEG, rollMax: 3.5, pitchMax: 0.60, kRoll: 4.6, kRollRate: 2.5, kPitch: 2.8, yawMax: 0.50, kDamp: 0.5 },
-  instructor: { kTurn: 2.8, nMax: 12.0, alphaMax: 30 * DEG, rollMax: 3.3, pitchMax: 0.55, kRoll: 4.4, kRollRate: 2.5, kPitch: 2.6, yawMax: 0.45, kDamp: 0.5 },
+  // Normal flight: assisted bank-to-turn with stability limits.
+  normal:     { kTurn: 2.9, nMax: 12.8, alphaMax: 30 * DEG, rollMax: 3.4, pitchMax: 0.58, kRoll: 4.5, kRollRate: 2.5, kPitch: 2.7, yawMax: 0.48, kDamp: 0.5 },
+  // Maneuver mode: direct surface control; physics (not assistance) limits the aircraft.
+  maneuver:   { kTurn: 3.3, nMax: 15.0, alphaMax: 90 * DEG, rollMax: 3.8, pitchMax: 0.70, kRoll: 4.8, kRollRate: 2.5, kPitch: 3.0, yawMax: 0.55, kDamp: 0.5 },
 };
 
 
@@ -727,7 +728,7 @@ function readInputs(s, targetPhys) {
   let yaw = 0;
   if (keys['q'] || keys['Q']) yaw -= 1;
   if (keys['e'] || keys['E']) yaw += 1;
-  if (input.mode === 'sim') {
+  if (input.mode === 'maneuver') {
     // Direct surface control in free-maneuver mode: holding pitch up pulls the
     // nose up with real torque, so a Cobra is flown manually with normal pitch.
     return Object.assign({ pitch: s.sy, roll: s.sx, yaw: clamp(yaw, -1, 1) }, base);
@@ -737,7 +738,7 @@ function readInputs(s, targetPhys) {
   // lowered by the 1 G trim alpha (faded out while banked) so the nose lands on
   // the circle instead of sitting alpha degrees above it.  Near the circle (or
   // after the aim lock) pursuitRates captures: wings level, nose aimed directly.
-  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.instructor);
+  const cfg = Object.assign({ yawIn: clamp(yaw, -1, 1), nose: true }, STEER[input.mode] || STEER.normal);
   const rates = pursuitRates({
     vel: model.vel, q: model.q, omega: model.omega, alpha: (model.tbl && model.tbl.alpha) || 0,
     mass: model.mass, qbar: (model.tbl && model.tbl.qbar) || 0,
@@ -776,8 +777,8 @@ function updateHud(T) {
   els.tvcs.textContent = T.tvc ? 'روشن' : 'خاموش';
   if (T.alphaDeg > 34) { els.status.textContent = 'استال / مانور بالا'; els.status.className = 'warn'; }
   else if (T.overG) { els.status.textContent = 'بار بالا (G)'; els.status.className = 'warn'; }
-  else { els.status.textContent = input.mode === 'sim' ? 'مانور آزاد' : (input.mode === 'realistic' ? 'پرواز واقع‌گرایانه' : 'پرواز عادی'); els.status.className = 'ok'; }
-  els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.instructor;
+  else { els.status.textContent = input.mode === 'maneuver' ? 'حالت مانور' : 'پرواز عادی'; els.status.className = 'ok'; }
+  els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.normal;
 }
 
 // --- 3D helpers ---
@@ -971,14 +972,14 @@ function frame(now) {
   updateCamera(dt);
   // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
   if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
-  if (input.mode !== 'sim' && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
+  if (input.mode !== 'maneuver' && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
   // Once the nose has reached the aim direction, lock the aim to the nose
   // direction so the target circle stays under the red ring and the fighter holds
   // the nose there.  Do NOT do this while the finger/mouse drags or just after: a
   // slow drag comes in small steps, and an earlier lock snapped every step back,
   // so dragging appeared to do nothing.
   const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
-  if (input.mode !== 'sim' && !dragging && !(s.sx || s.sy)) {
+  if (input.mode !== 'maneuver' && !dragging && !(s.sx || s.sy)) {
     const f = qrot(model.q, [1, 0, 0]);
     const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
     if (dp > Math.cos(2 * DEG)) aim.p = f;

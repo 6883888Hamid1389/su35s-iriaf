@@ -658,7 +658,46 @@ function test19() {
 }
 
 // --- Run all -----------------------------------------------------------------------
-const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15, test16, test17, test18, test19];
+
+// --- Test 20: Maneuver-mode cobra at 700/900/1100 km/h (manual pitch-up) -----------
+function test20() {
+  const speeds = [700, 900, 1100];
+  const minPeak = { 700: 100, 900: 60, 1100: 20 };
+  let allOk = true;
+  const summary = [];
+  for (const kmh of speeds) {
+    const m = init({ V: kmh / 3.6, alt: 3000, fuel: 7000, spool: 1.0, throttle: 1.0 });
+    const rec = new Rec(m, '20_maneuver_' + kmh, 0.1);
+    let peak = 0, tPeak = 0, maxPitchRate = 0, t = 0;
+    for (let i = 0; i < 5 * 120; i++) {
+      const T = m.telemetry();
+      let pitch = (t < 2.5) ? 1 : (t < 3.5 ? 0 : -0.4);
+      if (T.alphaDeg > peak) { peak = T.alphaDeg; tPeak = t; }
+      maxPitchRate = Math.max(maxPitchRate, Math.abs(T.pitchRateDeg));
+      m.step(1 / 120, { pitch, roll: 0, yaw: 0, throttle: 1, tvc: true });
+      rec.maybe(t); t += 1 / 120;
+    }
+    rec.save();
+    const T = m.telemetry();
+    const rows = rec.rows;
+    writeChart('20_maneuver_' + kmh, 'Maneuver cobra ' + kmh + ' km/h: AoA, pitch, TAS, alt', rows.map(r => r.t),
+      [{ label: 'AoA (deg)', ys: rows.map(r => r.aoaDeg), color: '#ff8a6a' },
+       { label: 'Pitch (deg)', ys: rows.map(r => r.pitchDeg), color: '#6fb4e8' },
+       { label: 'TAS (km/h)', ys: rows.map(r => r.tasKmh), color: '#f2d24a' },
+       { label: 'Altitude (m)', ys: rows.map(r => r.alt), color: '#7be08a' }]);
+    const ok = peak >= minPeak[kmh] && T.alphaDeg < 25 && Number.isFinite(T.alphaDeg)
+      && Math.abs(quatNorm(m.q) - 1) < 1e-6 && finiteTelemetry(T);
+    allOk = allOk && ok;
+    summary.push({ kmh, peak: +peak.toFixed(1), tPeak: +tPeak.toFixed(2), finalAoA: +T.alphaDeg.toFixed(1), maxPitchRate: +maxPitchRate.toFixed(1), finalTas: +T.tasKmh.toFixed(0) });
+  }
+  const ok = allOk;
+  recordResult('20-maneuver', 'مانور کبرا در حالت مانور (700/900/1100 km/h)', ok,
+    { cases: summary },
+    summary.map(s => s.kmh + 'km/h peak ' + s.peak + 'deg@' + s.tPeak + 's, final ' + s.finalAoA + 'deg, pitchRate ' + s.maxPitchRate + 'deg/s').join(' | '));
+  return ok;
+}
+
+const tests = [test01, test02, test03, test04, test05, test06, test07, test08, test09, test10, test11, test12, test13, test14, test15, test16, test17, test18, test19, test20];
 for (const fn of tests) {
   try { fn(); }
   catch (err) { recordResult(fn.name, 'ERROR', false, { error: String(err && err.stack || err) }, 'exception'); }
