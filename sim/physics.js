@@ -57,7 +57,7 @@ const A_DEG = [0, 5, 10, 15, 20, 25, 30, 32, 35, 40, 45, 50, 60, 70, 80, 90, 100
 // tuned to public sustained turn ~22-23 deg/s and instantaneous ~28 deg/s).
 const CL_T = [0.00, 0.47, 0.92, 1.24, 1.50, 1.74, 1.90, 1.55, 1.10, 0.82, 0.62, 0.48, 0.34, 0.22, 0.11, 0.00, -0.34, -0.64, -0.87, -1.00, -0.87, -0.64, -0.34, 0.00];
 // Extra separated-flow drag after stall (added to CD0 + induced + wave drag).
-const CD_POST = [0, 0, 0, 0, 0, 0.02, 0.08, 0.16, 0.30, 0.50, 0.68, 0.82, 1.08, 1.32, 1.50, 1.55, 1.48, 1.30, 1.05, 0.62, 0.34, 0.18, 0.08, 0.04];
+const CD_POST = [0, 0, 0, 0, 0, 0.012, 0.05, 0.10, 0.18, 0.30, 0.41, 0.49, 0.65, 0.80, 0.90, 0.94, 0.90, 0.80, 0.65, 0.40, 0.22, 0.12, 0.05, 0.025];
 
 // --- ISA standard atmosphere (0..25 km) --------------------------------------------
 function isaAt(alt) {
@@ -121,15 +121,19 @@ export const CONST = {
   alphaStallDeg: 32,
   alphaCritDeg: 28,
   Cm_alpha: -0.45,
-  Cm_post: -0.01,
+  // Deep-stall nose-down moment [EST]: stops the Cobra nose near 110-120 deg AoA
+  // instead of letting it rotate over the top.
+  Cm_post: -0.10,
   Cm0: 0.020,            // small positive zero-alpha moment (trim near ~2.5 deg)
-  // Pitch authority: base value for low speed / spin; Cm_deHigh applies above
-  // ~500-660 km/h so a manual full pitch-up in maneuver mode reaches high AoA
-  // (100+ deg) on the first pull at 700-1100 km/h.  Low-speed stall/spin stays mild.
+  // Pitch authority: base value for low speed / spin; Cm_deHigh blends in above
+  // ~430-660 km/h so a held manual pull still reaches 110+ deg AoA at 700-1100 km/h.
+  // Kept moderate so the nose rises gradually (~50-80 deg/s) instead of snapping up.
   Cm_de: 1.30,
-  Cm_deHigh: 2.0,
+  Cm_deHigh: 1.8,
   Cm_q: -32,
-  Cm_qDeep: -12,
+  // Strong pitch damping is kept in deep stall [EST] so the nose does not overshoot
+  // past ~110-120 deg AoA into a backflip after the stall break.
+  Cm_qDeep: -34,
   Cl_da: 0.36,           // aileron roll authority: tuned to Su-27/35 manual max roll rate ~180°/s at ~700 km/h clean
   Cl_p: -1.0,
   Cl_beta: -0.09,

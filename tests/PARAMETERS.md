@@ -17,14 +17,15 @@ public / manufacturer-level figures. This is **not** a proprietary War Thunder d
 | Idle thrust | 7 kN | EST | Tunable. Low confidence. |
 | Spool up/down time constants | 1.25 s / 2.1 s | EST | Tunable response lag. Low confidence. |
 | Dry / AB SFC | 2.2e-5 / 5.8e-5 kg/(N·s) | EST | Typical fighter turbofan range. Low–medium confidence. |
-| TVC max deflection / slew | 15° / 60°/s | EST | Su-35 TVC is public; exact limits are estimates. Low–medium confidence. |
+| TVC max deflection / slew | 20° / 60°/s | EST | Su-35 TVC is public; exact limits are estimates (`maxNozzle = 20°`, `nozzleRate = 60°/s`). Low–medium confidence. |
 | Afterburner throttle / spool thresholds (`abThrottle`, `abSpool`) | 0.80 / 0.75 | EST | Afterburner lights above 80% throttle (`abBlend` 0 at 0.80, 0.10 at 0.85, 0.30 at 0.90, 1.0 at 1.0) once the engine is spooled; changed from 0.88 / 0.85 on request. Low confidence. |
-| `Cm_de`, `Cm_q`, `Cm_alpha`, `Cm_post` | 1.30, -32, -0.45, -0.01 | EST | Tuned to give ~20°/s sustainable pitch, ~7–8 G loops, and a controllable Cobra with TVC. Low confidence. |
-| `Cm_deHigh` | 2.00 | EST | Extra elevator authority blended in above ~430–660 km/h; lets full pitch-up reach 100°+ AoA in ~1.2–1.5 s at 700–1100 km/h. Low-speed stall/spin keeps `Cm_de`. |
+| `Cm_de`, `Cm_q`, `Cm_alpha`, `Cm_post` | 1.30, -32, -0.45, -0.10 | EST | Tuned to give ~20°/s sustainable pitch, ~7–8 G loops, and a controllable Cobra with TVC. The stronger deep-stall nose-down moment `Cm_post` stops the nose near 110–125° AoA instead of rotating over the top. Low confidence. |
+| `Cm_deHigh` | 1.80 | EST | Extra elevator authority blended in above ~430–660 km/h; a held full pitch-up reaches 110°+ AoA on the first pull at 700–1100 km/h, but pitch rate stays ~50–95°/s so the nose rises gradually. Low-speed stall/spin keeps `Cm_de`. |
+| `Cm_qDeep` | -34 | EST | Deep-stall pitch damping stays strong (same as `Cm_q`) so the Cobra nose settles at ~115–125° without overshooting to 180°. Low confidence. |
 | `Cl_da`, `Cl_p`, `Cl_beta` | 0.36, -1.0, -0.09 | EST | Tuned to public Su-27/Su-35 roll rate: Su-27 manual max ~180°/s at ~700 km/h clean (quoted on DCS forum); model gives 184°/s peak at 755 km/h, 1500 m, 23 t (test 11: 159–172°/s at 0.5 s; test 05: 360° in 2.30 s, 3 rolls in 6.41 s). Low–medium confidence. |
 | `Cn_dr`, `Cn_r`, `Cn_beta` | 0.09, -0.9, 0.32 | EST | Generic fighter weathercock/damping values. Low confidence. |
 | `deltaMax`, surface rate | 25° / 2.4 s⁻¹ | EST | Actuator/limit estimate. Low confidence. |
-| Lift curve `CL_T`, post-stall drag `CD_POST` | tables | EST | Attached 0–15° unchanged; LERX/vortex lift raises the clean peak to **1.90 at 30°** (1.74 at 25°, 1.50 at 20°, 1.46 at 40°), tuned to public Su-27/35 turn figures (sustained ~22–23°/s, instantaneous ~28°/s). Low–medium confidence. |
+| Lift curve `CL_T`, post-stall drag `CD_POST` | tables | EST | Attached 0–15° unchanged; LERX/vortex lift raises the clean peak to **1.90 at 30°** (1.74 at 25°, 1.50 at 20°, 1.46 at 40°), tuned to public Su-27/35 turn figures (sustained ~22–23°/s, instantaneous ~28°/s). Post-stall drag peak is **0.94 at 90°** (was 1.55); this keeps more speed in a low-speed (400–600 km/h) Cobra: 400 km/h entry ends near 410 km/h instead of ~330 km/h. Low–medium confidence. |
 | `CD0`, induced factor | 0.022, 0.088 | EST | Generic fighter estimate with LERX vortex lift (effective Oswald ~0.95); L/D max ~11 subsonic. Low confidence. |
 | Vertical-tail blanking in stall/spin (`finBlank`) | `clamp((50−AoA)/30, 0.15, 1)` | EST | Weathercock `Cn_beta·beta` and yaw damping `Cn_r` fade in stall/spin so a developed spin persists with neutral controls and recovers cleanly with rudder. Low confidence. |
 | Structural G warning | 10.5 G | EST | Display warning only; not a hard limiter. Low confidence. |
