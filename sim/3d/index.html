@@ -159,19 +159,33 @@ import { COL, AIRCRAFT_PARTS, bulletHit, sphereAABB, sweepSphereAABB, qrot3 } fr
 import { terrainHeight, AIRFIELD, fbm } from '../terrain.js?v=power7';
 
 const cv = document.getElementById('cv');
-// Graphics quality: auto-detected once; the frame loop lowers it further if FPS stays low.
+// Graphics quality presets: 0 = low, 1 = medium, 2 = high.
+// Phones start in low and climb step by step while FPS stays high.
+function gfxPreset(g, lv) {
+  const m = g.mobile, dpr = window.devicePixelRatio || 1;
+  g.level = lv;
+  if (lv === 0) {
+    g.pixelRatio = Math.min(dpr, 1); g.shadow = 1024; g.shadowHalf = 300;
+    g.aoSamples = 0; g.motionTaps = 1; g.motion = 0; g.ao = 0;
+    g.refl = false; g.reflScale = 0.25; g.treeShadow = false; g.softShadow = false;
+  } else if (lv === 1) {
+    g.pixelRatio = Math.min(dpr, 1.5); g.shadow = 1024; g.shadowHalf = 300;
+    g.aoSamples = 4; g.motionTaps = 4; g.motion = 0.65; g.ao = 0.9;
+    g.refl = true; g.reflScale = 0.25; g.treeShadow = false; g.softShadow = false;
+  } else {
+    g.pixelRatio = Math.min(dpr, m ? 2 : 3); g.shadow = m ? 2048 : 4096; g.shadowHalf = m ? 320 : 480;
+    g.aoSamples = m ? 8 : 12; g.motionTaps = m ? 7 : 8; g.motion = 0.65; g.ao = 0.9;
+    g.refl = true; g.reflScale = m ? 0.5 : 0.75; g.treeShadow = true; g.softShadow = true;
+  }
+}
 const GFX = (() => {
   const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || Math.min(window.screen.width, window.screen.height) < 700;
   const q = new URLSearchParams(location.search).get('gfx');
-  const g = {
-    mobile, level: 2,
-    pixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 2) : Math.min(window.devicePixelRatio || 1, 3),
-    shadow: mobile ? 2048 : 4096, shadowHalf: mobile ? 320 : 480,
-    aoSamples: mobile ? 8 : 12, motionTaps: mobile ? 7 : 8,
-    refl: true, reflScale: mobile ? 0.5 : 0.75, motion: 0.65, ao: 0.9, fxaa: true, fixed: false,
-  };
-  if (q === 'low') { g.level = 0; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 1); g.shadow = 1024; g.shadowHalf = 300; g.aoSamples = 3; g.motionTaps = 3; g.reflScale = 0.25; }
-  if (q === 'high') { g.mobile = false; g.level = 2; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 3); g.shadow = 4096; g.shadowHalf = 480; g.aoSamples = 12; g.motionTaps = 8; g.reflScale = 0.75; }
+  const g = { mobile, level: 2, ceiling: 2, fxaa: true, fixed: false };
+  gfxPreset(g, 2);
+  if (mobile) gfxPreset(g, 0);              // phone: start light, climb only if FPS allows
+  if (q === 'low') { gfxPreset(g, 0); g.fixed = true; }
+  if (q === 'high') { g.mobile = false; gfxPreset(g, 2); g.fixed = true; }
   return g;
 })();
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: false, powerPreference: 'high-performance' });
@@ -179,7 +193,7 @@ renderer.setPixelRatio(GFX.pixelRatio);
 renderer.toneMapping = THREE.NoToneMapping;      // ACES tone mapping is done in the composite pass
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = GFX.softShadow ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;           // one shadow update per frame, shared by reflection + main pass
 
 const scene = new THREE.Scene();
@@ -197,7 +211,7 @@ const HDR_TYPE = HDR_OK ? THREE.HalfFloatType : THREE.UnsignedByteType;
 // --- Planar reflection: mirrored camera renders the scene into a half-res target; the
 // runway material samples it with a projective matrix (screen-space reflection of the sky,
 // sun and aircraft on the asphalt).
-const refl = { rt: null, cam: new THREE.PerspectiveCamera(), matrix: new THREE.Matrix4(), y: 0.22, meshes: [], enabled: true };
+const refl = { rt: null, cam: new THREE.PerspectiveCamera(), matrix: new THREE.Matrix4(), y: 0.22, meshes: [], enabled: GFX.refl };
 refl.rt = new THREE.WebGLRenderTarget(2, 2, { type: HDR_TYPE, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
 const _reflBias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 const _rfDir = new THREE.Vector3(), _rfUp = new THREE.Vector3(), _rfTgt = new THREE.Vector3();
@@ -530,6 +544,7 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   scene.add(terrain);
 }
 
+const TREE_MESHES = [];
 // --- Trees: instanced conifers and broadleaf trees on the plain edge and foothills ---
 // Two realistic low-poly species, each one merged geometry (trunk + foliage with vertex
 // colours) drawn with a single InstancedMesh.  Placement avoids the runway, taxiway,
@@ -628,7 +643,7 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
     pineMesh.count = np; leafMesh.count = nl;
     for (const m of [pineMesh, leafMesh]) {
       m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
+      m.castShadow = GFX.treeShadow; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); TREE_MESHES.push(m);
     }
     return { pine: np, leaf: nl };
   };
@@ -2049,7 +2064,7 @@ const _toAim = [0, 0, 0];
 // Keep the shadow box centred on the action (aircraft near the airbase, or the aircraft itself in flight).
 const _sunTgt = new THREE.Vector3();
 function updateSun() {
-  const texel = 2 * SH / GFX.shadow;
+  const texel = 2 * GFX.shadowHalf / GFX.shadow;
   const near = Math.hypot(vPos.x, vPos.z - 350) < 1500;
   if (near) _sunTgt.set(vPos.x * 0.35, 0, vPos.z * 0.35 + 350 * 0.65); else _sunTgt.set(vPos.x, vPos.y, vPos.z);
   _sunTgt.x = Math.round(_sunTgt.x / texel) * texel;
@@ -2059,23 +2074,50 @@ function updateSun() {
   sun.position.copy(_sunTgt).addScaledVector(SUN_DIR, 700);
   sun.updateMatrixWorld();
 }
-// Adaptive quality: if FPS stays low, lower resolution and post-processing cost step by step.
-let lowFpsStreak = 0;
-function adaptQuality() {
-  if (GFX.fixed || GFX.level <= 0) return;
-  if (perf.fps < 20) lowFpsStreak++; else if (perf.fps > 34) lowFpsStreak = 0;
-  if (lowFpsStreak < 4) return;
-  lowFpsStreak = 0; GFX.level--;
-  if (GFX.level === 1) {
-    // Keep a sharp image; only trim the expensive post effects.
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    POST.uniforms.uAoSamples.value = 4; POST.uniforms.uMotionTaps.value = 4;
-  } else {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
-    POST.uniforms.uAoSamples.value = 0; POST.uniforms.uMotionTaps.value = 1; POST.uniforms.uMotion.value = 0;
-    GFX.refl = false; refl.enabled = false;
+// Apply the shadow-map size, box and soft/plain type from GFX.
+function setShadowQuality() {
+  const size = GFX.shadow, half = GFX.shadowHalf, type = GFX.softShadow ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.set(size, size);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
   }
+  sun.shadow.camera.left = -half; sun.shadow.camera.right = half; sun.shadow.camera.top = half; sun.shadow.camera.bottom = -half;
+  sun.shadow.camera.updateProjectionMatrix();
+  if (renderer.shadowMap.type !== type) {
+    renderer.shadowMap.type = type;
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      for (const mm of (Array.isArray(o.material) ? o.material : [o.material])) if (mm) mm.needsUpdate = true;
+    });
+  }
+}
+// Apply one quality preset at runtime (pixel ratio, shadows, post effects, reflection, tree shadows).
+function applyLevel(lv) {
+  gfxPreset(GFX, lv);
+  renderer.setPixelRatio(GFX.pixelRatio);
+  POST.uniforms.uAoSamples.value = GFX.aoSamples; POST.uniforms.uMotionTaps.value = GFX.motionTaps;
+  POST.uniforms.uMotion.value = GFX.motion; POST.uniforms.uAO.value = GFX.ao;
+  refl.enabled = GFX.refl;
+  for (const tm of TREE_MESHES) tm.castShadow = GFX.treeShadow;
+  setShadowQuality();
   resize();
+}
+// Adaptive quality: lower the preset if FPS stays low; raise it step by step if FPS stays high.
+// A level that made FPS drop is not tried again (GFX.ceiling).
+let lowFpsStreak = 0, highFpsStreak = 0;
+function adaptQuality() {
+  if (GFX.fixed) return;
+  if (perf.fps < 20) { lowFpsStreak++; highFpsStreak = 0; }
+  else if (perf.fps > 48) { highFpsStreak++; lowFpsStreak = 0; }
+  else { lowFpsStreak = 0; highFpsStreak = 0; }
+  if (lowFpsStreak >= 4 && GFX.level > 0) {
+    lowFpsStreak = 0;
+    GFX.ceiling = GFX.level - 1;
+    applyLevel(GFX.level - 1);
+  } else if (highFpsStreak >= 8 && GFX.level < Math.min(2, GFX.ceiling)) {
+    highFpsStreak = 0;
+    applyLevel(GFX.level + 1);
+  }
 }
 let lastTelemetry = null;
 function frame(now) {
@@ -2175,6 +2217,7 @@ window.__sim3d = {
   NOZ, noz, flames, mech, GUN, canopyAnim, tracers, resetToPark, setThrottleUI, updateGun,
   SHELTERS, POST, GFX, refl, sun, SUN_DIR, FX, DBG, COL, WORLD_COLLIDERS, AIRCRAFT_PARTS,
   terrainHeight, toggleDebug, spawnParticle, spawnSparks, afterPhysics, GEAR_WHEELS, buildLandingGear, GEAR_STATE,
+  applyLevel, adaptQuality, TREE_MESHES,
 };
 </script>
 </body>
