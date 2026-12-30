@@ -1,6 +1,7 @@
 // Procedural terrain height (metres, Three world frame: x/z ground, y up).
-// Flat around the airbase; hills and mountain ridges rise outside the flat radius.
-// The same height is used by the 3D terrain mesh and by the collision code.
+// Flat around the airbase; hills rise outside the flat radius and tall mountain
+// ranges stand farther out.  The same height is used by the 3D terrain mesh,
+// tree placement and bullet / aircraft ground contact.
 function hash2(ix, iz) {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -31,5 +32,15 @@ export function terrainHeight(x, z) {
   const rn = 1 - Math.abs(fbm(x * 0.00105 - 3.1, z * 0.00105 + 8.2, 4) * 2 - 1);
   const ridge = rn * rn;
   const h = Math.max(0, n * n * 1.15 + ridge * 0.55 - 0.18);
-  return ramp * ramp * h * 780;
+  let hh = ramp * ramp * h * 780;
+  // Far mountain ranges: sharp ridges and high peaks from ~5 km out to ~9 km.
+  if (d > 5000) {
+    const far = Math.min(1, (d - 5000) / 4200);
+    const fr = far * far * (3 - 2 * far);
+    const n2 = fbm(x * 0.00017 - 7.7, z * 0.00017 + 3.4, 5);
+    const r2 = 1 - Math.abs(fbm(x * 0.00046 + 21.1, z * 0.00046 - 13.6, 4) * 2 - 1);
+    const peak = Math.pow(Math.max(0, n2 - 0.2) * 1.55, 1.35) + Math.pow(r2, 3) * 0.42;
+    hh += fr * peak * 1000;
+  }
+  return hh;
 }

@@ -105,7 +105,6 @@
   <div>گاز: <span id="thr">0</span>% &nbsp; RPM: <span id="rpm">0</span>% &nbsp; AB: <span id="ab">خاموش</span></div>
   <div>سوخت: <span id="fuel">0</span> kg &nbsp; نازل: <span id="noz">0</span>°</div>
   <div>کاکپیت: <span id="canopy">باز</span> &nbsp; توپ ۳۰mm: <span id="gunAmmo">150</span></div>
-  <div>بدنه: <span id="dmg">سالم</span></div>
   <div>TVC: <span id="tvcs">خاموش</span></div>
   <div>حالت: <span id="mode">مربی</span></div>
   <div id="status" class="ok">پرواز عادی</div>
@@ -123,7 +122,7 @@
   گاز بالای ۸۰٪ پس‌سوز را روشن می‌کند و شعلهٔ موتور دیده می‌شود. با TVC روشن، نازل‌ها همراه فرمان خم می‌شوند.<br>
   جنگنده اول روی باند فرودگاه نظامی پارک است و کاکپیتش باز است؛ گاز را بالا ببر تا اول کاکپیت بسته شود و بعد اوج بگیرد (در پرواز عادی خودش دماغه را کمی بالا می‌کشد).<br>
   توپ ۳۰ میلی‌متری: دکمهٔ «شلیک توپ» یا F/فاصله را نگه دار. ۱۵۰ گلوله دارد.<br>
-  برخورد سخت با باند، کوه یا سوله به همان بخش جنگنده آسیب می‌زند؛ بخش آسیب‌دیده کنده می‌شود و برخورد شدید جنگنده را منفجر می‌کند. کلید P مش‌های فیزیکی (کره‌های برخورد و جعبه‌ها) را نشان می‌دهد.<br>
+  برخورد با باند، کوه، سوله یا جنگنده‌های پارک‌شده جنگنده را متوقف می‌کند؛ آسیب و انفجار ندارد. کلید P مش‌های فیزیکی (کره‌های برخورد و جعبه‌ها) را نشان می‌دهد.<br>
   کیبورد: فلش‌ها، Q/E یاو، T گاز، V TVC، M حالت، F شلیک، R ریست.<br>
   <a href="../index.html">نمای دوبعدی</a>
 </div>
@@ -154,10 +153,10 @@
 <script type="module">
 import * as THREE from 'three';
 import { GLTFLoader } from '../../preview/vendor/GLTFLoader.js?v=power5';
-import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power5';
-import { pursuitRates } from '../pursuit.js?v=power5';
-import { DamageSystem, COL, AIRCRAFT_PARTS, bulletHit, stepDebris, qrot3 } from '../collision.js?v=power6';
-import { terrainHeight, AIRFIELD } from '../terrain.js?v=power6';
+import { FlightModel, CONST, clamp, qrot } from '../physics.js?v=power7';
+import { pursuitRates } from '../pursuit.js?v=power7';
+import { COL, AIRCRAFT_PARTS, bulletHit, sphereAABB, sweepSphereAABB, qrot3 } from '../collision.js?v=power7';
+import { terrainHeight, AIRFIELD, fbm } from '../terrain.js?v=power7';
 
 const cv = document.getElementById('cv');
 // Graphics quality: auto-detected once; the frame loop lowers it further if FPS stays low.
@@ -166,13 +165,13 @@ const GFX = (() => {
   const q = new URLSearchParams(location.search).get('gfx');
   const g = {
     mobile, level: 2,
-    pixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 1.75) : Math.min(window.devicePixelRatio || 1, 2),
-    shadow: mobile ? 1024 : 2048, shadowHalf: mobile ? 260 : 420,
-    fogSteps: mobile ? 10 : 14, aoSamples: mobile ? 6 : 8, motionTaps: mobile ? 5 : 7,
-    refl: true, reflScale: mobile ? 0.4 : 0.6, motion: 0.65, ao: 0.85, fxaa: true, fixed: false,
+    pixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 2) : Math.min(window.devicePixelRatio || 1, 3),
+    shadow: mobile ? 2048 : 4096, shadowHalf: mobile ? 320 : 480,
+    aoSamples: mobile ? 8 : 12, motionTaps: mobile ? 7 : 8,
+    refl: true, reflScale: mobile ? 0.5 : 0.75, motion: 0.65, ao: 0.9, fxaa: true, fixed: false,
   };
-  if (q === 'low') { g.level = 0; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 1); g.fogSteps = 6; g.aoSamples = 3; g.motionTaps = 3; g.reflScale = 0.25; }
-  if (q === 'high') { g.mobile = false; g.level = 2; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 2); g.shadow = 2048; g.shadowHalf = 420; g.fogSteps = 14; g.aoSamples = 8; g.motionTaps = 7; g.reflScale = 0.6; }
+  if (q === 'low') { g.level = 0; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 1); g.shadow = 1024; g.shadowHalf = 300; g.aoSamples = 3; g.motionTaps = 3; g.reflScale = 0.25; }
+  if (q === 'high') { g.mobile = false; g.level = 2; g.fixed = true; g.pixelRatio = Math.min(window.devicePixelRatio || 1, 3); g.shadow = 4096; g.shadowHalf = 480; g.aoSamples = 12; g.motionTaps = 8; g.reflScale = 0.75; }
   return g;
 })();
 const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: false, powerPreference: 'high-performance' });
@@ -186,7 +185,7 @@ renderer.shadowMap.autoUpdate = false;           // one shadow update per frame,
 const scene = new THREE.Scene();
 const SKY_TOP = new THREE.Color(0x2a67c2);
 const SKY_HOR = new THREE.Color(0xa6d0f2);
-scene.fog = null;                                // air haze is volumetric and done in the composite pass
+scene.fog = null;                                // clear day: no fog pass or scene fog
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1.5, 40000);
 // Daytime sun: direction from the scene toward the sun (high, in front-left of the runway).
@@ -224,8 +223,8 @@ function renderReflection() {
 }
 
 // --- Post-processing pipeline (own code, no library): one fullscreen pass does camera
-// motion blur, depth-based ambient occlusion, volumetric height fog with procedural noise
-// and sun in-scatter, then ACES filmic tone mapping and sRGB output.
+// motion blur, depth-based ambient occlusion, then ACES filmic tone mapping and sRGB
+// output.  A second pass applies FXAA.
 const POST = (() => {
   const rt = new THREE.WebGLRenderTarget(2, 2, { type: HDR_TYPE, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
   rt.depthTexture = new THREE.DepthTexture(2, 2);
@@ -234,12 +233,11 @@ const POST = (() => {
   const uniforms = {
     tColor: { value: rt.texture }, tDepth: { value: rt.depthTexture },
     uInvViewProj: { value: new THREE.Matrix4() }, uPrevViewProj: { value: new THREE.Matrix4() }, uCurViewProj: { value: new THREE.Matrix4() },
-    uCamPos: { value: new THREE.Vector3() }, uSunDir: { value: SUN_DIR },
-    uFogColor: { value: new THREE.Color(0.62, 0.76, 0.92) }, uSunScatter: { value: new THREE.Color(1.0, 0.97, 0.88) },
+    uCamPos: { value: new THREE.Vector3() },
     uRes: { value: new THREE.Vector2(2, 2) },
-    uTime: { value: 0 }, uExposure: { value: 0.95 }, uMotion: { value: GFX.motion },
-    uFogDens: { value: 0.00016 }, uFogHeight: { value: 950 }, uAO: { value: GFX.ao }, uAORadius: { value: 2.2 },
-    uFogSteps: { value: GFX.fogSteps }, uAoSamples: { value: GFX.aoSamples }, uMotionTaps: { value: GFX.motionTaps },
+    uTime: { value: 0 }, uExposure: { value: 1.0 }, uMotion: { value: GFX.motion },
+    uAO: { value: GFX.ao }, uAORadius: { value: 2.2 },
+    uAoSamples: { value: GFX.aoSamples }, uMotionTaps: { value: GFX.motionTaps },
   };
   const material = new THREE.ShaderMaterial({
     uniforms, depthTest: false, depthWrite: false,
@@ -247,15 +245,12 @@ const POST = (() => {
     fragmentShader: `
       uniform sampler2D tColor, tDepth;
       uniform mat4 uInvViewProj, uPrevViewProj, uCurViewProj;
-      uniform vec3 uCamPos, uSunDir, uFogColor, uSunScatter;
+      uniform vec3 uCamPos;
       uniform vec2 uRes;
-      uniform float uTime, uExposure, uMotion, uFogDens, uFogHeight, uAO, uAORadius;
-      uniform int uFogSteps, uAoSamples, uMotionTaps;
+      uniform float uTime, uExposure, uMotion, uAO, uAORadius;
+      uniform int uAoSamples, uMotionTaps;
       varying vec2 vUv;
       float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-      float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y); }
-      float vfbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; } return s; }
       vec3 worldAt(vec2 uv, float d) { vec4 w = uInvViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return w.xyz / w.w; }
       vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
@@ -289,7 +284,7 @@ const POST = (() => {
           vec3 B = cross(N, T);
           float rot = hash12(vUv * uRes) * 6.2831;
           float occ = 0.0;
-          for (int i = 0; i < 8; i++) { if (i >= uAoSamples) break;
+          for (int i = 0; i < 12; i++) { if (i >= uAoSamples) break;
             float fi = float(i);
             float a = fi * 2.39996 + rot;
             float rr = 0.35 + 0.65 * fract(fi * 0.618 + rot);
@@ -308,31 +303,6 @@ const POST = (() => {
           ao = 1.0 - clamp(occ / float(uAoSamples), 0.0, 1.0) * uAO;
         }
         col *= ao;
-        // --- volumetric height fog with procedural noise and sun in-scatter ---
-        float tmax = min(dist, 5200.0);
-        float stepLen = tmax / float(uFogSteps);
-        float t = stepLen * hash12(vUv * uRes + fract(uTime) * 17.0);
-        float sunAmt = max(dot(rd, uSunDir), 0.0);
-        float phase = 0.22 + 0.55 * pow(sunAmt, 6.0) + 0.6 * pow(sunAmt, 44.0);
-        vec3 fogCol = mix(uFogColor, uSunScatter, clamp(phase - 0.2, 0.0, 1.0));
-        vec3 scat = vec3(0.0); float trans = 1.0;
-        for (int i = 0; i < 16; i++) { if (i >= uFogSteps) break;
-          vec3 p = uCamPos + rd * t;
-          float h = max(p.y, 0.0);
-          float dens = uFogDens * exp(-h / uFogHeight);
-          dens *= 0.55 + 0.95 * vfbm(p.xz * 0.0016 + vec2(uTime * 0.012, uTime * 0.004));
-          float tr = exp(-dens * stepLen);
-          scat += trans * (1.0 - tr) * fogCol;
-          trans *= tr; t += stepLen;
-        }
-        if (dist > tmax) {
-          float hy = max(uCamPos.y + rd.y * tmax, 0.0);
-          float hz = uFogDens * 0.22 * exp(-hy / uFogHeight) * (dist - tmax) * 0.004;
-          float tr = exp(-hz);
-          scat += trans * (1.0 - tr) * fogCol;
-          trans *= tr;
-        }
-        col = col * trans + scat;
         col = aces(col * uExposure);
         gl_FragColor = vec4(toSRGB(col), 1.0);
       }`,
@@ -530,27 +500,139 @@ const NORMAL_CONCRETE = makeNoiseNormalMap(128, 8, 1.8, 3);
   scene.add(ground);
 }
 
-// Procedural hills and mountains around the flat airfield plain (same height function as collision).
+// Procedural hills and mountain ranges around the flat airfield plain (same height
+// function as ground contact and bullets).  Grass in the plain, rock on the slopes,
+// pale rock high up and snow on the summits.
 {
-  const segs = GFX.mobile ? 96 : 150, SIZE = 30000, cx = AIRFIELD.cx, cz = AIRFIELD.cz;
+  const segs = GFX.mobile ? 160 : 260, SIZE = 40000, cx = AIRFIELD.cx, cz = AIRFIELD.cz;
   const g = new THREE.PlaneGeometry(SIZE, SIZE, segs, segs); g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position; const colors = new Float32Array(pos.count * 3);
-  const cLow = [0.16, 0.22, 0.10], cMid = [0.27, 0.26, 0.17], cRock = [0.42, 0.38, 0.33], cHigh = [0.72, 0.70, 0.68];
+  const cLow = [0.17, 0.24, 0.10], cForest = [0.13, 0.19, 0.09], cMid = [0.30, 0.29, 0.17], cRock = [0.40, 0.37, 0.33], cHigh = [0.58, 0.56, 0.54], cSnow = [0.93, 0.95, 0.98];
+  const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
     const h = terrainHeight(x, z);
     pos.setY(i, h);
-    const t1 = clamp(h / 140, 0, 1), t2 = clamp((h - 140) / 220, 0, 1), t3 = clamp((h - 360) / 180, 0, 1);
-    let r = cLow[0] + (cMid[0] - cLow[0]) * t1, gg = cLow[1] + (cMid[1] - cLow[1]) * t1, b = cLow[2] + (cMid[2] - cLow[2]) * t1;
-    r += (cRock[0] - r) * t2; gg += (cRock[1] - gg) * t2; b += (cRock[2] - b) * t2;
-    r += (cHigh[0] - r) * t3; gg += (cHigh[1] - gg) * t3; b += (cHigh[2] - b) * t3;
-    colors[i * 3] = r; colors[i * 3 + 1] = gg; colors[i * 3 + 2] = b;
+    // Grass / forest tint on the foothills, rock above ~260 m, pale rock above ~600 m, snow above ~1050 m.
+    let c = mix3(cLow, cForest, clamp(fbm(x * 0.0012 + 3.7, z * 0.0012 - 1.9, 3) * 1.6 - 0.35, 0, 1));
+    c = mix3(c, cMid, clamp((h - 60) / 160, 0, 1));
+    c = mix3(c, cRock, clamp((h - 260) / 260, 0, 1));
+    c = mix3(c, cHigh, clamp((h - 600) / 260, 0, 1));
+    const snowNoise = 0.85 + 0.3 * fbm(x * 0.004, z * 0.004, 2);
+    c = mix3(c, cSnow, clamp((h - 1050 * snowNoise) / 140, 0, 1));
+    colors[i * 3] = c[0]; colors[i * 3 + 1] = c[1]; colors[i * 3 + 2] = c[2];
   }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   g.computeVertexNormals();
   const terrain = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0 }));
   terrain.position.set(cx, 0, cz); terrain.name = 'terrain'; terrain.matrixAutoUpdate = false; terrain.updateMatrix();
+  terrain.receiveShadow = true;
   scene.add(terrain);
+}
+
+// --- Trees: instanced conifers and broadleaf trees on the plain edge and foothills ---
+// Two realistic low-poly species, each one merged geometry (trunk + foliage with vertex
+// colours) drawn with a single InstancedMesh.  Placement avoids the runway, taxiway,
+// apron and shelters, follows the terrain height and uses noise for natural clusters.
+{
+  let seed = 0x5eed1234;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+  const vhash = (x, y, z, s) => { const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + s * 5.71) * 43758.5453; return h - Math.floor(h); };
+  // Break the regular primitive surface so each tree looks organic.
+  function organic(geo, amt, sd) {
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      const r = Math.hypot(x, z) || 1;
+      const k = 1 + (vhash(x, y, z, sd) - 0.5) * 2 * amt;
+      p.setXYZ(i, x * k, y + (vhash(z, x, y, sd + 3.1) - 0.5) * amt * r * 0.5, z * k);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+  const trs = (x, y, z, sx, sy, sz, ry = 0) => new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
+    new THREE.Vector3(sx, sy, sz));
+  function mergeParts(parts) {
+    const pos = [], nor = [], col = [];
+    for (const { geo, color, matrix } of parts) {
+      const tmp = geo.index ? geo.toNonIndexed() : null;
+      const g = tmp || geo;
+      g.applyMatrix4(matrix);
+      const pa = g.attributes.position.array, na = g.attributes.normal.array;
+      for (let i = 0; i < pa.length; i++) { pos.push(pa[i]); nor.push(na[i]); }
+      for (let i = 0; i < pa.length / 3; i++) { col.push(color[0], color[1], color[2]); }
+      g.dispose(); if (tmp) geo.dispose();
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    out.computeBoundingSphere();
+    return out;
+  }
+  // Spruce: dark tapered trunk and five jagged needle tiers (about 12.5 m tall).
+  const pineParts = [];
+  pineParts.push({ geo: organic(new THREE.CylinderGeometry(0.12, 0.36, 5.6, 8, 4), 0.12, 1), color: [0.22, 0.15, 0.09], matrix: trs(0, 2.8, 0, 1, 1, 1) });
+  const tiers = [[2.75, 4.0, 2.6, -0.10, 0.24, 0.12], [2.30, 3.8, 4.9, -0.12, 0.27, 0.13], [1.85, 3.4, 7.0, -0.14, 0.30, 0.14], [1.35, 3.0, 8.9, -0.17, 0.33, 0.15], [0.80, 2.7, 10.5, -0.20, 0.36, 0.16]];
+  tiers.forEach(([r, h, baseY, cr, cg, cb], i) => {
+    const cone = organic(new THREE.ConeGeometry(r, h, 8, 2), 0.17, 10 + i);
+    pineParts.push({ geo: cone, color: [cr + 0.20, cg - 0.05, cb - 0.05].map((v) => Math.max(0.02, v)), matrix: trs((rnd() - 0.5) * 0.2, baseY + h / 2, (rnd() - 0.5) * 0.2, 1, 1, 1, rnd() * 6.28) });
+  });
+  const pineGeo = mergeParts(pineParts);
+  // Oak / beech: lighter trunk and a crown of overlapping rounded leaf clusters (~11 m).
+  const leafParts = [];
+  leafParts.push({ geo: organic(new THREE.CylinderGeometry(0.20, 0.48, 6.2, 9, 4), 0.08, 21), color: [0.26, 0.19, 0.12], matrix: trs(0, 3.1, 0, 1, 1, 1) });
+  const blobs = [[0, 8.6, 0, 2.85, 0.13, 0.30, 0.11], [1.8, 7.8, 0.5, 2.15, 0.17, 0.35, 0.13], [-1.75, 7.9, -0.4, 2.05, 0.15, 0.32, 0.12], [0.4, 7.5, -1.8, 1.95, 0.18, 0.36, 0.13], [-0.5, 7.4, 1.7, 1.9, 0.14, 0.31, 0.11], [0.3, 10.0, 0.2, 1.85, 0.20, 0.38, 0.14], [-1.3, 9.3, 0.9, 1.5, 0.16, 0.34, 0.12], [1.4, 9.1, -0.9, 1.55, 0.19, 0.37, 0.13]];
+  blobs.forEach(([x, y, z, r, cr, cg, cb], i) => {
+    const s = organic(new THREE.SphereGeometry(1, 7, 5), 0.24, 30 + i);
+    leafParts.push({ geo: s, color: [cr, cg, cb], matrix: trs(x, y, z, r, r * (0.78 + rnd() * 0.16), r, rnd() * 6.28) });
+  });
+  const leafGeo = mergeParts(leafParts);
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0.0 });
+
+  const inBase = (x, z) => {
+    if (x > -95 && x < 110 && z > -380 && z < 2990) return true;      // runway and its clear strip
+    if (x > -335 && x < -60 && z > 60 && z < 1210) return true;      // taxiway, apron and shelters
+    return false;
+  };
+  const place = (nPine, nLeaf) => {
+    const pineMesh = new THREE.InstancedMesh(pineGeo, treeMat, nPine);
+    const leafMesh = new THREE.InstancedMesh(leafGeo, treeMat, nLeaf);
+    const mtx = new THREE.Matrix4(), col = new THREE.Color();
+    let np = 0, nl = 0, tries = 0;
+    while ((np < nPine || nl < nLeaf) && tries++ < 90000) {
+      // 75% of the trees form a forest belt 0.2-3 km around the airfield (so they are
+      // clearly visible along the runway), 25% stand on the foothills farther out.
+      const ang = rnd() * Math.PI * 2;
+      const d = rnd() < 0.75 ? 200 + Math.pow(rnd(), 1.35) * 3000 : 3000 + rnd() * 2800;
+      const x = AIRFIELD.cx + Math.cos(ang) * d, z = AIRFIELD.cz + Math.sin(ang) * d;
+      if (inBase(x, z)) continue;
+      const dens = fbm(x * 0.0009 - 5.3, z * 0.0009 + 9.1, 3);
+      if (dens < 0.37 && rnd() > 0.08) continue;
+      const h = terrainHeight(x, z);
+      if (h > 640) continue;                                         // tree line on the mountains
+      const slope = Math.hypot(terrainHeight(x + 10, z) - h, terrainHeight(x, z + 10) - h);
+      if (slope > 10) continue;                                      // too steep
+      const conifer = nl >= nLeaf || (np < nPine && rnd() < 0.68);
+      if (conifer && np >= nPine) continue;
+      if (!conifer && nl >= nLeaf) continue;
+      const sc = 0.72 + rnd() * 0.7;
+      mtx.copy(trs(x, h - 0.25, z, sc * (0.9 + rnd() * 0.2), sc, sc * (0.9 + rnd() * 0.2), rnd() * 6.28));
+      const tint = 0.86 + rnd() * 0.28;
+      col.setRGB(tint * (0.95 + rnd() * 0.1), tint, tint * (0.88 + rnd() * 0.12));
+      if (conifer) { pineMesh.setMatrixAt(np, mtx); pineMesh.setColorAt(np, col); np++; }
+      else { leafMesh.setMatrixAt(nl, mtx); leafMesh.setColorAt(nl, col); nl++; }
+    }
+    pineMesh.count = np; leafMesh.count = nl;
+    for (const m of [pineMesh, leafMesh]) {
+      m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.castShadow = true; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
+    }
+    return { pine: np, leaf: nl };
+  };
+  window.__treeCount = place(GFX.mobile ? 720 : 1600, GFX.mobile ? 300 : 700);
 }
 
 // Soft clouds for depth and speed cue (white daytime clouds).
@@ -955,14 +1037,66 @@ function setupShelterJets(modelScene) {
     });
     cl.position.set(s.x + 2, GEAR_H, s.z);       // nose points +x, out of the shelter
     cl.rotation.y = Math.PI / 2;
+    cl.add(buildLandingGear(null));             // wheels on the parked jets too
     cl.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
     scene.add(cl);
+  }
+}
+
+// --- Landing gear wheels ---------------------------------------------------------
+// The GLB has the nose and main gear struts but no wheels.  Wheels are built here in
+// the aircraft-local frame (x side, y up, z forward) at the bottoms of the struts; the
+// tire bottoms define the wheel contact plane at y = -GEAR_H.  Each wheel has a rubber
+// tire (torus), a metal rim, a dark hub and five spokes, and spins with ground speed.
+const GEAR_WHEELS = [];
+const GEAR_SPEC = [
+  { x: 1.2, z: 2.0, r: 0.29, w: 0.11 },     // nose gear (twin small wheels)
+  { x: -1.2, z: 2.0, r: 0.29, w: 0.11 },
+  { x: 2.08, z: -3.1, r: 0.50, w: 0.17 },   // main gear
+  { x: -2.08, z: -3.1, r: 0.50, w: 0.17 },
+];
+const TIRE_MAT = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.92, metalness: 0.0 });
+const RIM_MAT = new THREE.MeshStandardMaterial({ color: 0xb9bfc6, roughness: 0.32, metalness: 0.85 });
+const HUB_MAT = new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.5, metalness: 0.7 });
+function buildLandingGear(spinList) {
+  const grp = new THREE.Group(); grp.name = 'landingGear';
+  for (const s of GEAR_SPEC) {
+    const wheel = new THREE.Group();
+    wheel.position.set(s.x, -GEAR_H + s.r, s.z);
+    const tireGeo = new THREE.TorusGeometry(s.r - s.w, s.w, 10, 26); tireGeo.rotateY(Math.PI / 2);
+    const tire = new THREE.Mesh(tireGeo, TIRE_MAT);
+    const rimR = s.r - s.w * 1.35;
+    const rimGeo = new THREE.CylinderGeometry(rimR, rimR, s.w * 2.2, 20); rimGeo.rotateZ(Math.PI / 2);
+    const rim = new THREE.Mesh(rimGeo, RIM_MAT);
+    const hubGeo = new THREE.CylinderGeometry(rimR * 0.42, rimR * 0.42, s.w * 2.5, 12); hubGeo.rotateZ(Math.PI / 2);
+    const hub = new THREE.Mesh(hubGeo, HUB_MAT);
+    wheel.add(tire, rim, hub);
+    const spokeGeo = new THREE.BoxGeometry(s.w * 1.9, rimR * 1.55, rimR * 0.16);
+    for (let k = 0; k < 5; k++) {
+      const sp = new THREE.Mesh(spokeGeo, HUB_MAT);
+      sp.rotation.x = k * Math.PI * 2 / 5;
+      wheel.add(sp);
+    }
+    for (const m of wheel.children) { m.castShadow = true; m.receiveShadow = true; }
+    grp.add(wheel);
+    if (spinList) spinList.push({ wheel, x: s.x, z: s.z, r: s.r, angle: 0 });
+  }
+  return grp;
+}
+function updateGear(dt) {
+  if (!GEAR_WHEELS.length) return;
+  const f = qrot(model.q, [1, 0, 0]);
+  const vFwd = model.vel[0] * f[0] + model.vel[1] * f[1] + model.vel[2] * f[2];
+  for (const w of GEAR_WHEELS) {
+    if (model.onGround) w.angle += (vFwd / w.r) * dt;
+    w.wheel.rotation.x = w.angle;
   }
 }
 
 // Aircraft model
 const planeGroup = new THREE.Group();
 scene.add(planeGroup);
+planeGroup.add(buildLandingGear(GEAR_WHEELS));
 let modelReady = false;
 const refs = { airframeMesh: null, canopyMesh: null };
 const MODEL_FWD = new THREE.Vector3(0, 0, 1);
@@ -1021,7 +1155,6 @@ fetch('../../model/su35_iriaf.glb', { cache: 'no-store' })
     setupCanopy(m);
     setupFlames();
     setupMuzzleFlash();
-    setupDamageVisuals();
     modelReady = true;
     document.getElementById('loading').style.display = 'none';
   })
@@ -1214,7 +1347,7 @@ function resetToPark() {
   model.groundPark(PARK_ALT, START_FUEL);
   mech.phase = 'parked'; mech.canopy = 1;
   resetGun(); gunHeld = false; gunBtn.classList.remove('on');
-  resetDamageVisuals(); POST.snap();
+  resetEffects(); POST.snap();
   endTouch(); steer.sx = 0; steer.sy = 0; camInit = false; aim.init = false;
   centerStick(); resetManual();
   setThrottleUI(0);
@@ -1313,7 +1446,7 @@ const els = {
   tvcs: el('tvcs'), status: el('status'), mode: el('mode'),
   ias: el('ias'), tas: el('tas'), mach: el('mach'), vs: el('vs'), gload: el('gload'),
   rates: el('rates'), rpm: el('rpm'), ab: el('ab'), fuel: el('fuel'), rolltot: el('rolltot'),
-  canopy: el('canopy'), gunAmmo: el('gunAmmo'), dmg: el('dmg'),
+  canopy: el('canopy'), gunAmmo: el('gunAmmo'),
 };
 function updateHud(T) {
   els.ias.textContent = (T.iasKmh || 0).toFixed(0);
@@ -1344,9 +1477,6 @@ function updateHud(T) {
   else statusText = input.mode === 'maneuver' ? 'حالت مانور' : 'پرواز عادی';
   els.status.textContent = statusText; els.status.className = statusClass;
   els.canopy.textContent = mech.phase === 'parked' ? 'باز' : (mech.phase === 'closing' ? 'در حال بسته شدن' : 'بسته');
-  els.dmg.textContent = damageText();
-  els.dmg.className = FX.over ? 'warn' : (dmg.damageTotal > 0.5 ? 'warn' : '');
-  if (FX.over) { els.status.textContent = 'منهدم — برای شروع دوباره ریست کن'; els.status.className = 'warn'; }
   els.mode.textContent = MODE_HUD[input.mode] || MODE_HUD.normal;
 }
 
@@ -1453,17 +1583,15 @@ function updateGun(dt) {
   els.gunAmmo.textContent = GUN.ammo;
 }
 
-// --- Component damage, CCD collisions, debris, particles and explosion -------------
-// Parts (Nose, Cockpit, WingL/R, Tail, EngineL/R, Fuselage) have their own compound
-// colliders and health (sim/collision.js).  Airframe triangles are pre-classified per part
-// so a damaged part can tear off as a real piece of the model (pre-fractured mesh).
-const dmg = new DamageSystem(AIRCRAFT_PARTS);
+// --- Particles (gun hits) and collision response ------------------------------------
+// Smoke, dust and spark sprites share one pooled Sprite set.  There is no damage or
+// destruction: hitting the ground, a hill, a shelter or a parked jet only stops the
+// aircraft (and the gun rounds make small dust/spark hits).
 const FX = {
-  over: false, prevPos: null, shock: 0, partsRoot: null, partMeshes: {}, debris: [], particles: [], pool: [],
-  maxParticles: GFX.mobile ? 70 : 140, audio: null, smokeT: 0, gearLift: 0,
-  texSmoke: null, texFire: null, texSpark: null,
+  prevPos: null, particles: [], pool: [], maxParticles: GFX.mobile ? 80 : 160,
+  smokeT: 0, gearLift: 0, texSmoke: null, texSpark: null,
 };
-const _bp0 = new THREE.Vector3(), _bp1 = new THREE.Vector3(), _dmgV = new THREE.Vector3(), _dmgW = new THREE.Vector3(), _dq = new THREE.Quaternion(), _dv3 = new THREE.Vector3();
+const _bp0 = new THREE.Vector3(), _bp1 = new THREE.Vector3(), _dmgV = new THREE.Vector3();
 function makeFxTexture(stops) {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g = c.getContext('2d'); const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -1472,7 +1600,6 @@ function makeFxTexture(stops) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 FX.texSmoke = makeFxTexture([[0, 'rgba(225,220,215,.95)'], [0.5, 'rgba(190,185,180,.5)'], [1, 'rgba(160,155,150,0)']]);
-FX.texFire = makeFxTexture([[0, 'rgba(255,250,220,1)'], [0.3, 'rgba(255,170,70,.9)'], [0.7, 'rgba(220,70,20,.4)'], [1, 'rgba(120,20,0,0)']]);
 FX.texSpark = makeFxTexture([[0, 'rgba(255,255,240,1)'], [0.35, 'rgba(255,200,90,.8)'], [1, 'rgba(255,120,20,0)']]);
 
 function spawnParticle(kind, x, y, z, o = {}) {
@@ -1485,7 +1612,7 @@ function spawnParticle(kind, x, y, z, o = {}) {
   p.active = true; p.kind = kind; p.t = 0;
   p.life = o.life || 1; p.size = o.size || 2; p.grow = o.grow || 0; p.alpha = o.alpha || 1;
   const m = p.sprite.material;
-  m.map = kind === 'fire' ? FX.texFire : kind === 'smoke' ? FX.texSmoke : FX.texSpark;
+  m.map = kind === 'smoke' ? FX.texSmoke : FX.texSpark;
   m.blending = kind === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending;
   m.color.set(o.color || (kind === 'smoke' ? 0x9a8f86 : 0xffffff));
   m.opacity = p.alpha; m.needsUpdate = true;
@@ -1520,226 +1647,95 @@ function spawnHitFx(hit) {
     spawnParticle('spark', x, y, z, { life: 0.18, size: 2.2, alpha: 0.9 });
   }
 }
-// Explosion audio (synthesised with WebAudio: noise burst + low thump, no audio files).
-function ensureAudio() {
-  try {
-    if (!FX.audio) FX.audio = new (window.AudioContext || window.webkitAudioContext)();
-    if (FX.audio.state === 'suspended') FX.audio.resume().catch(() => {});
-  } catch (e) { /* audio not available */ }
-}
-function playBoom(big = 1) {
-  const ac = FX.audio; if (!ac) return;
-  try {
-    const t = ac.currentTime;
-    const len = Math.floor(ac.sampleRate * 1.6);
-    const buf = ac.createBuffer(1, len, ac.sampleRate); const d = buf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < len; i++) { const k = i / len; last = last * 0.92 + (Math.random() * 2 - 1) * 0.08; d[i] = last * Math.pow(1 - k, 2.2) * 3.0; }
-    const src = ac.createBufferSource(); src.buffer = buf;
-    const lp = ac.createBiquadFilter(); lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(900 * big, t); lp.frequency.exponentialRampToValueAtTime(90, t + 1.3);
-    const g = ac.createGain(); g.gain.setValueAtTime(0.9 * big, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
-    src.connect(lp); lp.connect(g); g.connect(ac.destination); src.start(t);
-    const osc = ac.createOscillator(); osc.type = 'sine'; osc.frequency.setValueAtTime(72, t); osc.frequency.exponentialRampToValueAtTime(26, t + 0.7);
-    const og = ac.createGain(); og.gain.setValueAtTime(0.7 * big, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
-    osc.connect(og); og.connect(ac.destination); osc.start(t); osc.stop(t + 0.9);
-  } catch (e) { /* ignore */ }
-}
-window.addEventListener('pointerdown', ensureAudio, { once: true });
-window.addEventListener('keydown', ensureAudio, { once: true });
 
-// Pre-fracture: split the baked Airframe triangles into per-part meshes by position.
-function classifyPart(x, y, z) {
-  const ax = Math.abs(x);
-  if (z > 7.55 && ax < 1.3) return 'Nose';
-  if (z > 4.6 && ax < 1.35 && y > -0.35) return 'Cockpit';
-  if (z < -4.6) {
-    if (ax > 2.9) return 'Tail';
-    if (ax > 0.42 && ax < 2.15) return x < 0 ? 'EngineL' : 'EngineR';
-    if (z < -6.8) return 'Tail';
-    return 'Fuselage';
-  }
-  if (ax > 2.3) return x < 0 ? 'WingL' : 'WingR';
-  return 'Fuselage';
-}
-function setupDamageVisuals() {
-  if (!refs.airframeMesh) return;
-  const src = refs.airframeMesh.geometry;
-  const pos = src.attributes.position, nor = src.attributes.normal, uv = src.attributes.uv;
-  const idx = src.index ? src.index.array : null;
-  const triCount = idx ? idx.length / 3 : pos.count / 3;
-  const buckets = {};
-  for (const p of AIRCRAFT_PARTS) buckets[p.id] = { pos: [], nor: [], uv: [] };
-  for (let t = 0; t < triCount; t++) {
-    const a = idx ? idx[t * 3] : t * 3, b = idx ? idx[t * 3 + 1] : t * 3 + 1, c = idx ? idx[t * 3 + 2] : t * 3 + 2;
-    const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3, cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3;
-    const bk = buckets[classifyPart(cx, cy, cz)];
-    for (const i of [a, b, c]) {
-      bk.pos.push(pos.getX(i), pos.getY(i), pos.getZ(i));
-      bk.nor.push(nor.getX(i), nor.getY(i), nor.getZ(i));
-      if (uv) bk.uv.push(uv.getX(i), uv.getY(i));
-    }
-  }
-  FX.partMeshes = {};
-  for (const p of AIRCRAFT_PARTS) {
-    const bk = buckets[p.id]; if (!bk.pos.length) continue;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(bk.nor, 3));
-    if (bk.uv.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uv, 2));
-    g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, refs.airframeMesh.material);
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = 'part-' + p.id;
-    FX.partMeshes[p.id] = mesh;
-  }
-}
-// Switch the flying model from one Airframe mesh to the per-part meshes (only on damage).
-function activateParts() {
-  if (FX.partsRoot) return;
-  if (!Object.keys(FX.partMeshes).length) setupDamageVisuals();
-  FX.partsRoot = new THREE.Group(); FX.partsRoot.name = 'damageParts';
-  planeGroup.add(FX.partsRoot);
-  for (const id in FX.partMeshes) FX.partsRoot.add(FX.partMeshes[id]);
-  if (refs.airframeMesh) refs.airframeMesh.visible = false;
-}
-function detachPart(id, origin) {
-  activateParts();
-  const mesh = FX.partMeshes[id];
-  const part = dmg.get(id);
-  if (!mesh || !part || !part.detached || mesh.parent !== FX.partsRoot) return;
-  scene.attach(mesh);                       // free rigid body: keep the world transform
-  const wp = mesh.getWorldPosition(new THREE.Vector3());
-  const dir = [wp.x - origin[0], wp.y - origin[1] + 2.0, wp.z - origin[2]];
-  const l = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-  const vr = 6 + Math.random() * 10;
-  FX.debris.push({ mesh, pos: [wp.x, wp.y, wp.z],
-    vel: [dir[0] / l * vr + (Math.random() - 0.5) * 6, dir[1] / l * vr + 4 + Math.random() * 8, dir[2] / l * vr + (Math.random() - 0.5) * 6],
-    spin: 0.4 + Math.random() * 1.2, axis: [Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5], life: 9, sleep: false });
-  spawnParticle('smoke', wp.x, wp.y, wp.z, { life: 1.4, size: 3, grow: 2.5, alpha: 0.55 });
-  spawnSparks(wp.x, wp.y, wp.z, 6, 12);
-  playBoom(0.35);
-}
-function explode(origin) {
-  FX.over = true; FX.shock = 1; acc = 0;
-  const c = origin || [planeGroup.position.x, planeGroup.position.y, planeGroup.position.z];
-  for (let i = 0; i < 10; i++) spawnParticle('fire', c[0] + (Math.random() - 0.5) * 8, c[1] + Math.random() * 5, c[2] + (Math.random() - 0.5) * 8, { life: 0.5 + Math.random() * 0.6, size: 6 + Math.random() * 8, grow: 1.6, alpha: 0.95, vy: 2 + Math.random() * 3 });
-  for (let i = 0; i < 14; i++) spawnParticle('smoke', c[0] + (Math.random() - 0.5) * 14, c[1] + Math.random() * 6, c[2] + (Math.random() - 0.5) * 14, { life: 3 + Math.random() * 2.5, size: 8 + Math.random() * 10, grow: 2.2, alpha: 0.55, vy: 3 + Math.random() * 4, vx: (Math.random() - 0.5) * 6, vz: (Math.random() - 0.5) * 6, drag: 0.5 });
-  spawnSparks(c[0], c[1], c[2], 20, 26);
-  playBoom(1);
-  planeGroup.visible = false;
-  model.vel[0] = model.vel[1] = model.vel[2] = 0; model.omega[0] = model.omega[1] = model.omega[2] = 0;
-  resetGun();
-}
-function handleDamageEvents(events, origin) {
-  for (const e of events) {
-    if (e.type === 'detach') detachPart(e.part, origin);
-    else if (e.type === 'shatter') explode(origin);
-    else if (e.type === 'hit-static') { spawnSparks(origin[0], origin[1], origin[2], 8, 14); playBoom(0.6); }
-  }
-}
-function updateDebris(dt) {
-  for (let i = FX.debris.length - 1; i >= 0; i--) {
-    const d = FX.debris[i];
-    stepDebris(d, dt);
-    d.mesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
-    if (!d.sleep) { _dv3.set(d.axis[0], d.axis[1], d.axis[2]).normalize(); _dq.setFromAxisAngle(_dv3, d.spin * dt); d.mesh.quaternion.premultiply(_dq); }
-    d.life -= dt;
-    if (d.life < 1.5) d.mesh.scale.setScalar(Math.max(0.01, d.life / 1.5));   // shrink out, then removed (pooled)
-    if (d.life <= 0) { scene.remove(d.mesh); FX.debris.splice(i, 1); }
-  }
-}
-// Called every frame after the physics step: CCD sweep, ground/part damage, depenetration.
-function afterPhysicsDamage(dt) {
-  // Ground support by shape: while the wheels are on the runway (take-off rotation or a
-  // banked roll), raise the wheel contact plane by the lowest collider dip so no part
-  // sinks into the ground.  The fighter rides on its lowest part (main gear, tail or
-  // wing tip), so a banked take-off never digs a wing in and never takes damage.
-  // In the air the contact plane goes back to the gear height without moving the aircraft.
-  const wheelAlt = -model.pos[2] - model.groundAlt;
+// Called every frame after the physics step: wheel/ground support, contact with hills,
+// and a simple stop + push-out against shelters and parked jets (no damage).
+function afterPhysics(dt) {
+  // Ground support by shape: while the wheels are on or within 5 cm of the ground, the
+  // contact plane rises by the lowest wheel or collider dip, so no part sinks into the
+  // ground during take-off rotation or a banked roll.  On the flat airfield terrain is 0;
+  // on hills the contact plane also follows the terrain height.  In the air the contact
+  // plane returns to GEAR_H without moving the aircraft.
+  const tH = terrainHeight(vPos.x, vPos.z);
+  const qq = planeGroup.quaternion, qa = [qq.x, qq.y, qq.z, qq.w];
+  const wheelAlt = -model.pos[2] - model.groundAlt - tH;
   if (model.onGround || wheelAlt < 0.05) {
-    const qq = planeGroup.quaternion, qa = [qq.x, qq.y, qq.z, qq.w];
     let minB = 1e9;
-    for (const part of dmg.parts) {
-      if (part.detached) continue;
-      for (const c of part.colliders) {
-        const wc = qrot3(qa, c.c);
-        const b = vPos.y + wc[1] - c.r;
-        if (b < minB) minB = b;
-      }
+    for (const w of GEAR_WHEELS) {
+      const wc = qrot3(qa, [w.x, -GEAR_H, w.z]);
+      const b = vPos.y + wc[1];
+      if (b < minB) minB = b;
     }
-    const target = Math.max(0, Math.min(-minB, 7.5));
+    for (const part of AIRCRAFT_PARTS) for (const c of part.colliders) {
+      const wc = qrot3(qa, c.c);
+      const b = vPos.y + wc[1] - c.r;
+      if (b < minB) minB = b;
+    }
+    const target = Math.max(0, Math.min(tH - minB, 9));
     FX.gearLift = target >= FX.gearLift ? target : Math.max(target, FX.gearLift - 4 * dt);
-    const ga = GEAR_H + FX.gearLift;
+    const ga = GEAR_H + tH + FX.gearLift;
     if (Math.abs(ga - model.groundAlt) > 1e-4) {
       model.groundAlt = ga; model.pos[2] = -ga;
       model.vel[2] = 0; model.groundImpact = 0;
       updatePlaneTransform(); vPos.copy(planeGroup.position);
     }
-  } else if (FX.gearLift > 0) {
+  } else if (FX.gearLift > 0 || model.groundAlt !== GEAR_H) {
     FX.gearLift = 0; model.groundAlt = GEAR_H;
   }
-  const p = [vPos.x, vPos.y, vPos.z];
-  const v3 = toThree(model.vel, _dmgV), w3 = toThree(model.omega, _dmgW);
-  const vel = [v3.x, v3.y, v3.z];
-  const res = dmg.update(dt, {
-    pos: p, prevPos: FX.prevPos || p,
-    q: [planeGroup.quaternion.x, planeGroup.quaternion.y, planeGroup.quaternion.z, planeGroup.quaternion.w],
-    vel, angVel: [w3.x, w3.y, w3.z], verticalImpact: model.groundImpact || 0, onGround: model.onGround,
-    colliders: WORLD_COLLIDERS, mass: model.mass,
-  });
-  model.groundImpact = 0;
-  if (res.push) {
-    // depenetration: move the airframe out / stop it at the contact point
-    model.pos[0] += res.push[2]; model.pos[1] += -res.push[0]; model.pos[2] += -res.push[1];
-    const pl = Math.hypot(res.push[0], res.push[1], res.push[2]) || 1;
-    const nx = res.push[0] / pl, ny = res.push[1] / pl, nz = res.push[2] / pl;
-    const vn = vel[0] * nx + vel[1] * ny + vel[2] * nz;
-    if (vn < 0) { const k = -vn * 0.9; model.vel[0] += nz * k; model.vel[1] += -nx * k; model.vel[2] += -ny * k; }
-    updatePlaneTransform(); vPos.copy(planeGroup.position);
-  }
-  FX.prevPos = [vPos.x, vPos.y, vPos.z];
-  if (res.events.length) handleDamageEvents(res.events, [vPos.x, vPos.y, vPos.z]);
-  // Smoke (and fire when badly damaged) from the most damaged part that is still attached.
-  if (dmg.damageTotal > 0.5 && !FX.over) {
-    FX.smokeT -= dt;
-    if (FX.smokeT <= 0) {
-      FX.smokeT = 0.09;
-      let pn = null;
-      for (const q of dmg.parts) if (!q.detached && q.hp < q.maxHp * 0.7 && (!pn || q.hp / q.maxHp < pn.hp / pn.maxHp)) pn = q;
-      if (pn) {
-        const c = pn.colliders[0].c;
-        const wp = planeGroup.localToWorld(new THREE.Vector3(c[0], c[1], c[2]));
-        const crit = pn.hp < pn.maxHp * 0.35;
-        spawnParticle('smoke', wp.x, wp.y, wp.z, { life: 1.5, size: crit ? 3.2 : 2.2, grow: 2.4, alpha: crit ? 0.6 : 0.4, vx: vel[0] * 0.15, vy: 1.5, vz: vel[2] * 0.15, color: crit ? 0x3a3634 : 0x8b8580 });
-        if (crit) spawnParticle('fire', wp.x, wp.y, wp.z, { life: 0.3, size: 2.0, grow: 0.6, alpha: 0.8 });
-        spawnSparks(wp.x, wp.y, wp.z, 1, 5);
+
+  // --- Shelters and parked jets: swept stop, remove inward velocity, then push out ---
+  const a = FX.prevPos || [vPos.x, vPos.y, vPos.z];
+  const b = [vPos.x, vPos.y, vPos.z];
+  const seg = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  let hitT = 1;
+  if (seg[0] || seg[1] || seg[2]) {
+    for (const part of AIRCRAFT_PARTS) for (const c of part.colliders) {
+      const off = qrot3(qa, c.c);
+      const p0 = [a[0] + off[0], a[1] + off[1], a[2] + off[2]];
+      for (const box of WORLD_COLLIDERS) {
+        const t = sweepSphereAABB(p0, seg, c.r + COL.skin, box.min, box.max);
+        if (t !== null && t < hitT) hitT = t;
       }
     }
   }
-}
-function damageText() {
-  if (FX.over) return 'منهدم';
-  if (dmg.damageTotal <= 0.5) return 'سالم';
-  const lost = dmg.parts.filter((p) => p.detached).length;
-  if (lost) return 'کنده‌شده: ' + lost + ' بخش';
-  const bad = dmg.parts.filter((p) => !p.detached && p.hp < p.maxHp).length;
-  return 'آسیب: ' + bad + ' بخش';
-}
-function resetDamageVisuals() {
-  for (const d of FX.debris) { if (d.mesh.parent === scene) scene.remove(d.mesh); }
-  FX.debris.length = 0;
-  for (const id in FX.partMeshes) {
-    const m = FX.partMeshes[id];
-    if (m.parent === scene) scene.remove(m);
-    if (FX.partsRoot) FX.partsRoot.add(m);
-    m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
+  if (hitT < 1) {
+    const tt = Math.max(0, hitT - 0.03);
+    const hp = [a[0] + seg[0] * tt, a[1] + seg[1] * tt, a[2] + seg[2] * tt];
+    model.pos[0] = hp[2]; model.pos[1] = -hp[0]; model.pos[2] = -hp[1];
+    const ln = Math.hypot(seg[0], seg[1], seg[2]) || 1;
+    const nx = seg[0] / ln, ny = seg[1] / ln, nz = seg[2] / ln;
+    const v3 = toThree(model.vel, _dmgV);
+    const vn = v3.x * nx + v3.y * ny + v3.z * nz;
+    if (vn > 0) { v3.x -= nx * vn; v3.y -= ny * vn; v3.z -= nz * vn; model.vel[0] = v3.z; model.vel[1] = -v3.x; model.vel[2] = -v3.y; }
+    updatePlaneTransform(); vPos.copy(planeGroup.position);
   }
-  planeGroup.visible = true;
-  if (refs.airframeMesh) refs.airframeMesh.visible = true;
+  {
+    const cur = [vPos.x, vPos.y, vPos.z];
+    let moved = false;
+    for (let it = 0; it < COL.solverIterations; it++) {
+      let any = false;
+      for (const part of AIRCRAFT_PARTS) for (const c of part.colliders) {
+        const wc = qrot3(qa, c.c);
+        const cc = [cur[0] + wc[0], cur[1] + wc[1], cur[2] + wc[2]];
+        for (const box of WORLD_COLLIDERS) {
+          const d = sphereAABB(cc, c.r + COL.skin, box.min, box.max);
+          if (d.depth > 0.001) { cur[0] += d.nx * d.depth; cur[1] += d.ny * d.depth; cur[2] += d.nz * d.depth; any = true; moved = true; }
+        }
+      }
+      if (!any) break;
+    }
+    if (moved) {
+      model.pos[0] = cur[2]; model.pos[1] = -cur[0]; model.pos[2] = -cur[1];
+      updatePlaneTransform(); vPos.copy(planeGroup.position);
+    }
+  }
+  FX.prevPos = [vPos.x, vPos.y, vPos.z];
+}
+function resetEffects() {
   for (const p of FX.particles) { p.active = false; p.sprite.visible = false; }
   FX.particles.length = 0;
-  FX.over = false; FX.prevPos = null; FX.shock = 0; FX.smokeT = 0; FX.gearLift = 0;
-  dmg.reset();
+  FX.prevPos = null; FX.smokeT = 0; FX.gearLift = 0;
+  model.groundAlt = GEAR_H;
 }
 
 // --- Physics mesh debug view (key P): compound collider spheres + static collider boxes ---
@@ -1972,7 +1968,7 @@ function updateMechanism(dt) {
 }
 const _toAim = [0, 0, 0];
 
-// Keep the sunset shadow box centred on the action (aircraft near the airbase, or the aircraft itself in flight).
+// Keep the shadow box centred on the action (aircraft near the airbase, or the aircraft itself in flight).
 const _sunTgt = new THREE.Vector3();
 function updateSun() {
   const texel = 2 * SH / GFX.shadow;
@@ -1993,12 +1989,12 @@ function adaptQuality() {
   if (lowFpsStreak < 4) return;
   lowFpsStreak = 0; GFX.level--;
   if (GFX.level === 1) {
-    // Keep the sharp full-resolution image; only trim the expensive post effects.
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-    POST.uniforms.uFogSteps.value = 8; POST.uniforms.uAoSamples.value = 3; POST.uniforms.uMotionTaps.value = 3;
+    // Keep a sharp image; only trim the expensive post effects.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    POST.uniforms.uAoSamples.value = 4; POST.uniforms.uMotionTaps.value = 4;
   } else {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
-    POST.uniforms.uFogSteps.value = 5; POST.uniforms.uAoSamples.value = 0; POST.uniforms.uMotionTaps.value = 1; POST.uniforms.uMotion.value = 0;
+    POST.uniforms.uAoSamples.value = 0; POST.uniforms.uMotionTaps.value = 1; POST.uniforms.uMotion.value = 0;
     GFX.refl = false; refl.enabled = false;
   }
   resize();
@@ -2025,60 +2021,49 @@ function frame(now) {
   // First frame / after reset / after Cobra: fly straight ahead in the current view direction.
   if (!aim.init) { aim.p = toPhysics(camLook); aim.init = true; }
   let physMs = 0, steps = 0;
-  if (!FX.over) {
-    if (input.mode !== 'maneuver' && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
-    // Once the nose has reached the aim direction, lock the aim to the nose
-    // direction so the target circle stays under the red ring and the fighter holds
-    // the nose there.  Do NOT do this while the finger/mouse drags or just after: a
-    // slow drag comes in small steps, and an earlier lock snapped every step back,
-    // so dragging appeared to do nothing.
-    const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
-    if (input.mode !== 'maneuver' && !dragging && !(s.sx || s.sy)) {
-      const f = qrot(model.q, [1, 0, 0]);
-      const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
-      if (dp > Math.cos(2 * DEG)) aim.p = f;
-    }
-    updateMechanism(dt);
-    // Take-off assist in normal flight: once the canopy is closed, the brakes are off
-    // and the fighter is rolling fast enough, the nose lifts gently by itself (~10 deg)
-    // until the wheels leave the ground.  Maneuver mode stays fully manual.
-    let aimTarget = aim.p;
-    if (mech.phase === 'ready' && model.onGround && input.mode === 'normal' && !(s.sx || s.sy) && !dragging) {
-      const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
-      if (V > 55) {
-        _toAim[0] = aim.p[0]; _toAim[1] = aim.p[1]; _toAim[2] = aim.p[2];
-        rotAxisP(_toAim, [0, 1, 0], 10 * DEG);
-        aimTarget = _toAim;
-      }
-    }
-    const inp = readInputs(s, aimTarget);
-    acc += dt;
-    const tPhys = performance.now();
-    while (acc >= FIXED && steps < 16) { model.step(FIXED, inp); acc -= FIXED; steps++; }
-    physMs = performance.now() - tPhys;
-    if (steps === 16) acc = 0;
-    updateGun(dt);
-    const T = model.telemetry();
-    lastTelemetry = T;
-    updatePlaneTransform();
-    afterPhysicsDamage(dt);
-    placeCamera();
-    updateAimAndRing();
-    updateNozzles();
-    updateFlames(T);
-    updateHud(T);
-  } else {
-    acc = 0;
-    placeCamera();
-    if (lastTelemetry) updateHud(lastTelemetry);
+  if (input.mode !== 'maneuver' && (s.sx || s.sy)) rotateAim(s.sx, s.sy, dt);
+  // Once the nose has reached the aim direction, lock the aim to the nose
+  // direction so the target circle stays under the red ring and the fighter holds
+  // the nose there.  Do NOT do this while the finger/mouse drags or just after: a
+  // slow drag comes in small steps, and an earlier lock snapped every step back,
+  // so dragging appeared to do nothing.
+  const dragging = input.touch.active || (performance.now() - input.touch.lastDrag < 250);
+  if (input.mode !== 'maneuver' && !dragging && !(s.sx || s.sy)) {
+    const f = qrot(model.q, [1, 0, 0]);
+    const dp = aim.p[0] * f[0] + aim.p[1] * f[1] + aim.p[2] * f[2];
+    if (dp > Math.cos(2 * DEG)) aim.p = f;
   }
-  updateDebris(dt);
+  updateMechanism(dt);
+  // Take-off assist in normal flight: once the canopy is closed, the brakes are off
+  // and the fighter is rolling fast enough, the nose lifts gently by itself (~10 deg)
+  // until the wheels leave the ground.  Maneuver mode stays fully manual.
+  let aimTarget = aim.p;
+  if (mech.phase === 'ready' && model.onGround && input.mode === 'normal' && !(s.sx || s.sy) && !dragging) {
+    const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
+    if (V > 55) {
+      _toAim[0] = aim.p[0]; _toAim[1] = aim.p[1]; _toAim[2] = aim.p[2];
+      rotAxisP(_toAim, [0, 1, 0], 10 * DEG);
+      aimTarget = _toAim;
+    }
+  }
+  const inp = readInputs(s, aimTarget);
+  acc += dt;
+  const tPhys = performance.now();
+  while (acc >= FIXED && steps < 16) { model.step(FIXED, inp); acc -= FIXED; steps++; }
+  physMs = performance.now() - tPhys;
+  if (steps === 16) acc = 0;
+  updateGun(dt);
+  const T = model.telemetry();
+  lastTelemetry = T;
+  updatePlaneTransform();
+  afterPhysics(dt);
+  updateGear(dt);
+  placeCamera();
+  updateAimAndRing();
+  updateNozzles();
+  updateFlames(T);
+  updateHud(T);
   updateParticles(dt);
-  if (FX.shock > 0) {
-    FX.shock = Math.max(0, FX.shock - dt * 1.2);
-    camera.position.x += (Math.random() - 0.5) * 1.6 * FX.shock;
-    camera.position.y += (Math.random() - 0.5) * 1.6 * FX.shock;
-  }
   updateSun();
   if (skyMesh) skyMesh.position.copy(camera.position);
   POST.render();
@@ -2110,8 +2095,8 @@ window.__sim3d = {
   get camLook() { return camLook; }, get camUp() { return camUp; }, get perf() { return perf; },
   renderer,
   NOZ, noz, flames, mech, GUN, canopyAnim, tracers, resetToPark, setThrottleUI, updateGun,
-  SHELTERS, POST, GFX, refl, sun, SUN_DIR, dmg, FX, DBG, COL, WORLD_COLLIDERS, AIRCRAFT_PARTS,
-  terrainHeight, toggleDebug, damageText, spawnParticle, spawnSparks, explode, handleDamageEvents, detachPart, afterPhysicsDamage,
+  SHELTERS, POST, GFX, refl, sun, SUN_DIR, FX, DBG, COL, WORLD_COLLIDERS, AIRCRAFT_PARTS,
+  terrainHeight, toggleDebug, spawnParticle, spawnSparks, afterPhysics, GEAR_WHEELS, buildLandingGear,
 };
 </script>
 </body>
