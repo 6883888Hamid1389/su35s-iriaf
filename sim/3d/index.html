@@ -56,20 +56,22 @@
     font-size: 14px; color: #cfe2f3; background: rgba(10,18,28,.55); pointer-events: none;
   }
   #stick {
-    position: fixed; left: 0; top: 0; width: 58px; height: 58px; margin: -29px 0 0 -29px;
-    border-radius: 50%; border: 2px solid rgba(125,232,255,.95); pointer-events: none;
-    box-shadow: 0 0 14px rgba(80,200,255,.45), inset 0 0 10px rgba(80,200,255,.22);
-    will-change: transform; box-sizing: border-box; display: block;
+    position: fixed; left: 0; top: 0; width: 32px; height: 32px; margin: -16px 0 0 -16px;
+    border-radius: 50%; border: 1.5px solid rgba(125,232,255,.92); pointer-events: none;
+    box-shadow: 0 0 10px rgba(80,200,255,.32); will-change: transform; box-sizing: border-box; display: block;
   }
-  #stick::before {
-    content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
-    margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(125,232,255,.95);
+  #stick::before, #stick::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 42px; height: 2px; margin: -1px 0 0 -21px;
+    background: linear-gradient(90deg, rgba(125,232,255,.95) 0 33%, transparent 33% 67%, rgba(125,232,255,.95) 67% 100%);
+    border-radius: 1px;
   }
+  #stick::before { transform: rotate(45deg); }
+  #stick::after { transform: rotate(-45deg); }
   #nosering {
-    position: fixed; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px;
-    border-radius: 50%; border: 2px solid rgba(255,95,95,.92); box-sizing: border-box;
+    position: fixed; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+    border-radius: 50%; border: 1.5px solid rgba(255,95,95,.92); box-sizing: border-box;
     pointer-events: none; will-change: transform; display: none;
-    box-shadow: 0 0 8px rgba(255,70,70,.35);
+    box-shadow: 0 0 6px rgba(255,70,70,.3);
   }
   #perf {
     position: fixed; left: 6px; top: 44%; transform: translateY(-50%);
@@ -800,7 +802,7 @@ const NOZ = [
 ];
 const noz = { ready: false, pos: null, nor: null, basePos: null, baseNor: null };
 const flames = { ready: false };
-const FLAME_OUT_LEN = 5.0, FLAME_CORE_LEN = 3.6;   // m at full afterburner
+const FLAME_OUT_LEN = 6.5, FLAME_CORE_LEN = 4.6;   // m at full afterburner
 
 function setupNozzles(airframe) {
   // Bake the GLB node matrix into the geometry (planeGroup local frame).
@@ -1242,7 +1244,7 @@ function resetManual() {
     stickEl.style.transform = `translate(${stick.x}px, ${stick.y}px)`;
   }
 }
-const STICK_PAD = 30;
+const STICK_PAD = 22;
 const stick = { x: 0, y: 0 };                 // circle position in screen pixels
 const aim = { p: [1, 0, 0], init: false };    // aim target direction, physics world (x north, y east, z down)
 const AIM_KEY_RATE = 65 * Math.PI / 180;      // rad/s, keyboard/dpad rotates the aim direction
@@ -1522,12 +1524,13 @@ const GUN = {
   rpm: 1500,                 // rounds per minute while the trigger is held
   mv: 860,                   // muzzle velocity (m/s)
   massRound: 0.39,           // projectile mass (kg)
-  dispersion: 0.004,         // rad
+  dispersion: 0.0012,        // rad
   life: 3.0,                 // s
   tracerLen: 16,             // m
   t: 0, bullets: [], flash: 0,
 };
 const MUZZLE_BODY = [3.0, 1.15, -0.15];   // physics body frame (x fwd, y right, z down)
+const _aimT = new THREE.Vector3();
 const MAX_TRACERS = 200;
 const tracerPos = new Float32Array(MAX_TRACERS * 6);
 const tracerGeo = new THREE.BufferGeometry();
@@ -1565,15 +1568,30 @@ function updateGun(dt) {
       GUN.t -= interval; GUN.ammo--;
       const q = model.q;
       const mb = qrot(q, MUZZLE_BODY);
-      const f = qrot(q, [1, 0, 0]);
+      const b0 = [model.pos[0] + mb[0], model.pos[1] + mb[1], model.pos[2] + mb[2]];
+      // Rounds converge on the point under the crosshair (the aim marker); in maneuver
+      // mode the marker is the nose, so they follow the nose.  The range is the first
+      // terrain hit along that ray from the camera, else 1500 m.  The launch velocity
+      // includes the gravity drop, so the tracer passes through the crosshair.
+      if (input.mode === 'maneuver') _aimT.copy(vFwd).normalize();
+      else toThree(aim.p, _aimT).normalize();
+      const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+      let range = 1500;
+      for (let d = 60; d <= 1500; d += 40) {
+        if (cy + _aimT.y * d <= terrainHeight(cx + _aimT.x * d, cz + _aimT.z * d)) { range = d; break; }
+      }
+      // Three (x, y, z) -> physics (z, -x, -y)
+      const T = [cz + _aimT.z * range, -(cx + _aimT.x * range), -(cy + _aimT.y * range)];
+      const dx = T[0] - b0[0], dy = T[1] - b0[1], dz = T[2] - b0[2];
+      const tf = (Math.hypot(dx, dy, dz) || 1) / GUN.mv;
       const sp = GUN.dispersion * GUN.mv;
-      const dv = qrot(q, [GUN.mv, (Math.random() - 0.5) * sp, (Math.random() - 0.5) * sp]);
       GUN.bullets.push({
-        p: [model.pos[0] + mb[0], model.pos[1] + mb[1], model.pos[2] + mb[2]],
-        v: [model.vel[0] + dv[0], model.vel[1] + dv[1], model.vel[2] + dv[2]],
+        p: b0,
+        v: [dx / tf + (Math.random() - 0.5) * sp, dy / tf + (Math.random() - 0.5) * sp, dz / tf - 0.5 * CONST.g * tf],
         life: GUN.life,
       });
       GUN.flash = 0.045;
+      const f = qrot(q, [1, 0, 0]);
       const impulse = GUN.massRound * GUN.mv / Math.max(model.mass, 1000);
       model.vel[0] -= f[0] * impulse; model.vel[1] -= f[1] * impulse; model.vel[2] -= f[2] * impulse;
     }
@@ -1688,10 +1706,47 @@ function afterPhysics(dt) {
   const qq = planeGroup.quaternion, qa = [qq.x, qq.y, qq.z, qq.w];
   const gearDown = GEAR_STATE.t > 0.9;
 
-  // --- Terrain collision for the whole body (swept) -------------------------------
-  // Every part collider (and the wheels when they are down) is checked against the
-  // terrain height along this frame's path.  A side or nose hit on a hill or mountain
-  // stops the fighter on the surface, at any altitude, not only when the wheels touch.
+  // --- Ground floor: wheels / belly support ---------------------------------------
+  // While the wheels are on or within 5 cm of the ground, the lowest wheel or collider
+  // point is raised to the terrain surface.  This is a floor, not a lock: when lift
+  // becomes larger than weight the fighter rises freely off the runway (take-off).
+  // On a hill the floor follows the terrain height.  In the air the contact plane
+  // returns to GEAR_H without moving the aircraft.
+  const tH = terrainHeight(vPos.x, vPos.z);
+  const wheelAlt = -model.pos[2] - model.groundAlt - tH;
+  const onFloor = model.onGround || wheelAlt < 0.05;
+  if (onFloor) {
+    let minB = 1e9;
+    if (gearDown) for (const w of GEAR_WHEELS) {
+      const wc = qrot3(qa, [w.x, -GEAR_H, w.z]);
+      const b = vPos.y + wc[1];
+      if (b < minB) minB = b;
+    }
+    for (const part of AIRCRAFT_PARTS) for (const c of part.colliders) {
+      const wc = qrot3(qa, c.c);
+      const b = vPos.y + wc[1] - c.r;
+      if (b < minB) minB = b;
+    }
+    const pen = tH - minB;
+    if (pen > 0.0005) {
+      vPos.y += pen;
+      model.pos[0] = vPos.z; model.pos[1] = -vPos.x; model.pos[2] = -vPos.y;
+      if (model.vel[2] > 0) { model.vel[2] = 0; model.groundImpact = 0; }
+      planeGroup.position.copy(vPos);
+    }
+    const ga = GEAR_H + tH;
+    if (Math.abs(ga - model.groundAlt) > 1e-4) model.groundAlt = ga;
+  } else if (model.groundAlt !== GEAR_H) {
+    model.groundAlt = GEAR_H;
+  }
+
+  // --- Terrain collision for the whole body (swept + resolved) --------------------
+  // Every part collider (and the wheels when down) is checked against the terrain.
+  // 1) The path since the last frame is swept (0.6 m steps) to find the first contact.
+  // 2) The body is moved back to that contact.  3) The body is pushed out along the
+  // terrain normal until NO collider is below the surface (up to 12 passes).  Then the
+  // speed into the surface is removed.  So no wing, tail, engine or nose can stay
+  // inside the ground or a hill.
   let terrainHit = false;
   {
     const prev = FX.prevPos || [vPos.x, vPos.y, vPos.z];
@@ -1704,75 +1759,89 @@ function afterPhysics(dt) {
     if (gearDown) for (const w of GEAR_WHEELS) {
       const o = qrot3(qa, [w.x, -GEAR_H + 0.06, w.z]); offs.push(o[0], o[1], o[2], 0.06);
     }
-    const probe = (px, py, pz) => {
-      let pen = 0, nx = 0, ny = 1, nz = 0;
+    const REACH = 10.5;            // max distance of any collider point from the origin (m)
+    // Deepest penetration (m) of any part below the terrain at body position p.
+    const depthAt = (px, py, pz) => {
+      let pen = 0, bi = -1;
       for (let i = 0; i < offs.length; i += 4) {
-        const cx = px + offs[i], cy = py + offs[i + 1], cz = pz + offs[i + 2], r = offs[i + 3];
-        const p = terrainHeight(cx, cz) - (cy - r);
-        if (p > pen) {
-          pen = p;
-          const e = 1.5;
-          const gx = (terrainHeight(cx + e, cz) - terrainHeight(cx - e, cz)) / (2 * e);
-          const gz = (terrainHeight(cx, cz + e) - terrainHeight(cx, cz - e)) / (2 * e);
-          const il = 1 / Math.hypot(gx, 1, gz);
-          nx = -gx * il; ny = il; nz = -gz * il;
+        const p = terrainHeight(px + offs[i], pz + offs[i + 2]) - (py + offs[i + 1] - offs[i + 3]);
+        if (p > pen) { pen = p; bi = i; }
+      }
+      return { pen, bi };
+    };
+    // Terrain normal under the deepest point (Three world, y up).
+    const normalAt = (px, pz, bi) => {
+      const e = 1.5, cx = px + offs[bi], cz = pz + offs[bi + 2];
+      const gx = (terrainHeight(cx + e, cz) - terrainHeight(cx - e, cz)) / (2 * e);
+      const gz = (terrainHeight(cx, cz + e) - terrainHeight(cx, cz - e)) / (2 * e);
+      const il = 1 / Math.hypot(gx, 1, gz);
+      return [-gx * il, il, -gz * il];
+    };
+    // Cheap test: can any part touch the terrain in the 10.5 m disc around p?
+    const maybeNear = (px, py, pz) => {
+      if (py - REACH > terrainHeight(px, pz) + 4) {
+        for (let k = 0; k < 6; k++) {
+          const a = k * Math.PI / 3;
+          if (py - REACH <= terrainHeight(px + Math.cos(a) * REACH, pz + Math.sin(a) * REACH)) return true;
+        }
+        return false;
+      }
+      return true;
+    };
+    // 1. Sweep: coarse pass, then 0.6 m steps, to find the first sample in the terrain.
+    const dist = Math.hypot(seg[0], seg[1], seg[2]);
+    let base = cur, hit = false;
+    if (dist > 0) {
+      const coarse = Math.max(1, Math.min(10, Math.ceil(dist / 4)));
+      let near = false;
+      for (let s = 1; s <= coarse && !near; s++) {
+        const t = s / coarse;
+        if (maybeNear(prev[0] + seg[0] * t, prev[1] + seg[1] * t, prev[2] + seg[2] * t)) near = true;
+      }
+      if (near) {
+        const steps = Math.max(1, Math.min(80, Math.ceil(dist / 0.6)));
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const bx = prev[0] + seg[0] * t, by = prev[1] + seg[1] * t, bz = prev[2] + seg[2] * t;
+          if (depthAt(bx, by, bz).pen > 0.02) { base = [bx, by, bz]; hit = true; break; }
         }
       }
-      return { pen, nx, ny, nz };
-    };
-    const dist = Math.hypot(seg[0], seg[1], seg[2]);
-    const steps = Math.max(1, Math.min(32, Math.ceil(dist / 0.8)));
-    let hit = null;
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps;
-      const p = probe(prev[0] + seg[0] * t, prev[1] + seg[1] * t, prev[2] + seg[2] * t);
-      if (p.pen > 0.002) { hit = { ...p }; break; }
+    }
+    // 2. Depenetration: push out along the terrain normal until every part is clear.
+    let px = base[0], py = base[1], pz = base[2], lastBi = -1;
+    if (!hit) {
+      const d0 = maybeNear(px, py, pz) ? depthAt(px, py, pz) : { pen: 0, bi: -1 };
+      if (d0.pen > 0.02) { hit = true; lastBi = d0.bi; }
     }
     if (hit) {
-      const nx = hit.nx, ny = hit.ny, nz = hit.nz;
-      // Lift out of the surface along the terrain normal and stop inward motion.
-      vPos.set(vPos.x + nx * hit.pen, vPos.y + ny * hit.pen, vPos.z + nz * hit.pen);
+      let maxPen = 0;
+      for (let it = 0; it < 12; it++) {
+        const d = depthAt(px, py, pz);
+        if (d.pen > maxPen) maxPen = d.pen;
+        if (d.pen <= 0.001) break;
+        lastBi = d.bi;
+        const n = normalAt(px, pz, d.bi);
+        const k = d.pen + 0.002;
+        px += n[0] * k; py += n[1] * k; pz += n[2] * k;
+      }
+      // 3. Move the body to the corrected point and remove inward speed.
+      vPos.set(px, py, pz);
       planeGroup.position.copy(vPos);
-      model.pos[0] = vPos.z; model.pos[1] = -vPos.x; model.pos[2] = -vPos.y;
-      const v3 = toThree(model.vel, _dmgV);
-      const vn = v3.x * nx + v3.y * ny + v3.z * nz;
-      if (vn < 0) { v3.x -= nx * vn; v3.y -= ny * vn; v3.z -= nz * vn; }
-      v3.multiplyScalar(Math.exp(-6 * dt));          // strong drag so it stops on the slope
-      model.vel[0] = v3.z; model.vel[1] = -v3.x; model.vel[2] = -v3.y;
-      if (model.vel[2] > 0) model.vel[2] = 0;        // no motion into the ground
+      model.pos[0] = pz; model.pos[1] = -px; model.pos[2] = -py;
+      if (lastBi >= 0) {
+        const n = normalAt(px, pz, lastBi);
+        const v3 = toThree(model.vel, _dmgV);
+        const vn = v3.x * n[0] + v3.y * n[1] + v3.z * n[2];
+        if (vn < 0) { v3.x -= n[0] * vn; v3.y -= n[1] * vn; v3.z -= n[2] * vn; }
+        // Strong drag only for a real impact (fast inward speed or deep contact).
+        // A tail or wing that just grazes the ground during rotation is pushed out
+        // by the floor support without braking the fighter.
+        if (vn < -1.5 || maxPen > 0.25) v3.multiplyScalar(Math.exp(-6 * dt));
+        model.vel[0] = v3.z; model.vel[1] = -v3.x; model.vel[2] = -v3.y;
+        if (model.vel[2] > 0) model.vel[2] = 0;      // no motion into the ground
+      }
       terrainHit = true;
     }
-  }
-
-  // Ground support by shape: while the wheels are on or within 5 cm of the ground, the
-  // contact plane rises by the lowest wheel or collider dip, so no part sinks into the
-  // ground during take-off rotation or a banked roll.  On the flat airfield terrain is 0;
-  // on hills the contact plane also follows the terrain height.  In the air the contact
-  // plane returns to GEAR_H without moving the aircraft.
-  const tH = terrainHeight(vPos.x, vPos.z);
-  const wheelAlt = -model.pos[2] - model.groundAlt - tH;
-  if (!terrainHit && (model.onGround || wheelAlt < 0.05)) {
-    let minB = 1e9;
-    if (gearDown) for (const w of GEAR_WHEELS) {
-      const wc = qrot3(qa, [w.x, -GEAR_H, w.z]);
-      const b = vPos.y + wc[1];
-      if (b < minB) minB = b;
-    }
-    for (const part of AIRCRAFT_PARTS) for (const c of part.colliders) {
-      const wc = qrot3(qa, c.c);
-      const b = vPos.y + wc[1] - c.r;
-      if (b < minB) minB = b;
-    }
-    const target = Math.max(0, Math.min(tH - minB, 9));
-    FX.gearLift = target >= FX.gearLift ? target : Math.max(target, FX.gearLift - 4 * dt);
-    const ga = GEAR_H + tH + FX.gearLift;
-    if (Math.abs(ga - model.groundAlt) > 1e-4) {
-      model.groundAlt = ga; model.pos[2] = -ga;
-      model.vel[2] = 0; model.groundImpact = 0;
-      updatePlaneTransform(); vPos.copy(planeGroup.position);
-    }
-  } else if (FX.gearLift > 0 || model.groundAlt !== GEAR_H) {
-    FX.gearLift = 0; model.groundAlt = GEAR_H;
   }
 
   // --- Shelters and parked jets: swept stop, remove inward velocity, then push out ---
@@ -2158,11 +2227,12 @@ function frame(now) {
   // and the fighter is rolling fast enough, the nose lifts gently by itself (~10 deg)
   // until the wheels leave the ground.  Maneuver mode stays fully manual.
   let aimTarget = aim.p;
-  if (mech.phase === 'ready' && model.onGround && input.mode === 'normal' && !(s.sx || s.sy) && !dragging) {
+  if (mech.phase === 'ready' && input.mode === 'normal' && !(s.sx || s.sy) && !dragging) {
     const V = Math.hypot(model.vel[0], model.vel[1], model.vel[2]);
-    if (V > 55) {
+    const altNow = -model.pos[2] - model.groundAlt;
+    if ((model.onGround || altNow < 40) && V > 50) {
       _toAim[0] = aim.p[0]; _toAim[1] = aim.p[1]; _toAim[2] = aim.p[2];
-      rotAxisP(_toAim, [0, 1, 0], 10 * DEG);
+      rotAxisP(_toAim, [0, 1, 0], 11 * DEG);
       aimTarget = _toAim;
     }
   }
@@ -2217,7 +2287,7 @@ window.__sim3d = {
   NOZ, noz, flames, mech, GUN, canopyAnim, tracers, resetToPark, setThrottleUI, updateGun,
   SHELTERS, POST, GFX, refl, sun, SUN_DIR, FX, DBG, COL, WORLD_COLLIDERS, AIRCRAFT_PARTS,
   terrainHeight, toggleDebug, spawnParticle, spawnSparks, afterPhysics, GEAR_WHEELS, buildLandingGear, GEAR_STATE,
-  applyLevel, adaptQuality, TREE_MESHES,
+  applyLevel, adaptQuality, TREE_MESHES, updatePlaneTransform, keys,
 };
 </script>
 </body>
