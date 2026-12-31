@@ -57,23 +57,25 @@
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
     font-size: 14px; color: #cfe2f3; background: rgba(10,18,28,.55); pointer-events: none;
   }
+  /* Red crosshair: the aim point (where the fighter goes and the gun hits). */
   #stick {
     position: fixed; left: 0; top: 0; width: 32px; height: 32px; margin: -16px 0 0 -16px;
-    border-radius: 50%; border: 1.5px solid rgba(125,232,255,.92); pointer-events: none;
-    box-shadow: 0 0 10px rgba(80,200,255,.32); will-change: transform; box-sizing: border-box; display: block;
+    pointer-events: none; filter: drop-shadow(0 0 3px rgba(255,60,60,.6));
+    will-change: transform; box-sizing: border-box; display: block;
   }
   #stick::before, #stick::after {
-    content: ''; position: absolute; left: 50%; top: 50%; width: 42px; height: 2px; margin: -1px 0 0 -21px;
-    background: linear-gradient(90deg, rgba(125,232,255,.95) 0 33%, transparent 33% 67%, rgba(125,232,255,.95) 67% 100%);
+    content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 2px; margin: -1px 0 0 -22px;
+    background: linear-gradient(90deg, rgba(255,88,88,.98) 0 34%, transparent 34% 66%, rgba(255,88,88,.98) 66% 100%);
     border-radius: 1px;
   }
   #stick::before { transform: rotate(45deg); }
   #stick::after { transform: rotate(-45deg); }
+  /* Small blue ring: where the nose points. */
   #nosering {
-    position: fixed; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px;
-    border-radius: 50%; border: 1.5px solid rgba(255,95,95,.92); box-sizing: border-box;
+    position: fixed; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px;
+    border-radius: 50%; border: 1.5px solid rgba(125,232,255,.92); box-sizing: border-box;
     pointer-events: none; will-change: transform; display: none;
-    box-shadow: 0 0 6px rgba(255,70,70,.3);
+    box-shadow: 0 0 5px rgba(80,200,255,.35);
   }
   #perf {
     position: fixed; left: 6px; top: 44%; transform: translateY(-50%);
@@ -115,9 +117,9 @@
 </div>
 
 <div id="hint">
-  دایره هدف است و با کشیدن انگشت جابه‌جا می‌شود؛ یک ضربهٔ ساده آن را تکان نمی‌دهد.<br>
-  حلقهٔ سرخ جای نوک جنگنده است و به سمت دایره می‌رود؛ وقتی به آن رسید ناپدید می‌شود.<br>
-  جنگنده به سمتی می‌رود که دایره آخرین بار کشیده شد و آنجا صاف و مستقیم می‌ماند.<br>
+  نشانهٔ سرخ (ضربدر) نقطهٔ هدف است و با کشیدن انگشت جابه‌جا می‌شود؛ یک ضربهٔ ساده آن را تکان نمی‌دهد. این نشانه همیشه دیده می‌شود.<br>
+  دایرهٔ آبی کوچک جای نوک جنگنده است و به سمت ضربدر می‌رود؛ وقتی به آن رسید ناپدید می‌شود.<br>
+  جنگنده به سمتی می‌رود که ضربدر آخرین بار کشیده شد و آنجا صاف و مستقیم می‌ماند. تیرهای توپ هم به همان ضربدر می‌خورند.<br>
   برای گردش پیوسته، انگشت را با دایره بکش؛ دکمه‌ها/فلش‌ها هم جهت هدف را می‌چرخانند.<br>
   دوربین در اوج، شیرجه، عمودی و لوپ هم کامل پشت جنگنده می‌ماند.<br>
   دکمهٔ حالت: پرواز عادی (کمک کنترل) ← حالت مانور (کنترل دستی).<br>
@@ -2104,12 +2106,13 @@ function placeCamera() {
   camera.updateMatrixWorld();
 }
 
-// --- Screen markers: circle = aim target, red ring = where the NOSE points --------
-// Both are world directions projected on the screen.  The circle marks aim.p (the
-// direction picked by the last circle drag); the red ring marks the nose (vFwd).
-// The fighter puts its NOSE onto aim.p; when the nose is on it the two markers
-// meet and the ring hides.  No attitude limit: projectDir clamps to the screen
-// edge when a direction points behind the camera.
+// --- Screen markers: red crosshair = aim target, small blue ring = where the NOSE points
+// Both are world directions projected on the screen.  The red crosshair marks aim.p
+// (the direction picked by the last drag, and the gun impact point); the small blue
+// ring marks the nose (vFwd).  The fighter puts its NOSE onto aim.p; when the nose
+// is on it the two markers meet and the blue ring hides.  The red crosshair never
+// hides.  No attitude limit: projectDir clamps to the screen edge when a direction
+// points behind the camera.
 const noseEl = document.getElementById('nosering');
 const stickEl = document.getElementById('stick');
 const nose = { x: 0, y: 0, visible: false };
@@ -2136,7 +2139,7 @@ function projectDir(dirThree, out) {
 function updateAimAndRing() {
   const w = window.innerWidth, h = window.innerHeight;
   if (input.mode === 'maneuver') {
-    // Circle is a self-centring stick; red ring still shows where the nose points.
+    // Red crosshair is a self-centring stick; blue ring still shows where the nose points.
     const R = MAN_STICK_RADIUS();
     stick.x = w / 2 + input.manual.x * R;
     stick.y = h / 2 - input.manual.y * R;
@@ -2144,18 +2147,19 @@ function updateAimAndRing() {
     stickEl.style.display = 'block';
     projectDir(vFwd, _scrNose);
     nose.x = clamp(_scrNose.x, 18, w - 18); nose.y = clamp(_scrNose.y, 18, h - 18);
-    nose.visible = Math.hypot(nose.x - w / 2, nose.y - h / 2) >= 12;
+    nose.visible = Math.hypot(nose.x - stick.x, nose.y - stick.y) >= 12;
     noseEl.style.display = nose.visible ? 'block' : 'none';
     if (nose.visible) noseEl.style.transform = `translate(${nose.x.toFixed(1)}px, ${nose.y.toFixed(1)}px)`;
     return;
   }
-  // Circle: at the projected aim direction, kept inside the screen margin.
+  // Red crosshair: at the projected aim direction, kept inside the screen margin.
+  // It is always shown (never hidden when the nose reaches it).
   projectDir(toThree(aim.p, _dirThree), _scrAim);
   const c = clampScreen(_scrAim.x, _scrAim.y);
   stick.x = c[0]; stick.y = c[1];
   stickEl.style.transform = `translate(${c[0].toFixed(1)}px, ${c[1].toFixed(1)}px)`;
   stickEl.style.display = 'block';
-  // Red ring: the nose direction.
+  // Small blue ring: the nose direction; hides when the nose is on the crosshair.
   projectDir(vFwd, _scrNose);
   nose.x = clamp(_scrNose.x, 18, w - 18); nose.y = clamp(_scrNose.y, 18, h - 18);
   nose.visible = Math.hypot(nose.x - stick.x, nose.y - stick.y) >= 12;
